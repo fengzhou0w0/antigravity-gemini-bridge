@@ -36,10 +36,13 @@
 2. **配置公网 HTTPS 地址（供 Gemini 网页端连接）**
    - 本插件默认不内置任何公网域名（`DEFAULT_PUBLIC_URL` 为空）。
    - 打开 **Gemini Bridge 控制面板** → 展开「本地 MCP 服务与配对地址」→ 填写你自己的公网 HTTPS 域名（如 Tailscale Funnel 或 Cloudflare Tunnel 地址，例如 `https://your-host.example.com`），保存并启动服务。
-   - 在 Gemini 网页端「设置 → 已关联应用 → 自定义」中填入面板生成的 OAuth `/mcp` 地址或 Secret-URL。
+   - 在 Gemini 网页端「设置 → 已关联应用 → 自定义」中填入面板生成的 OAuth `/mcp` 地址（或免跳转 Secret-URL）。
+   - **OAuth 授权验证**（使用 `/mcp` 端点时会弹出「授权连接 Antigravity Gemini Bridge」页面）：回到 **Gemini Bridge 控制面板** →「本地 MCP 服务与配对地址」→ 点击 **「展开配置」** → 点击 **「显示连接凭据」** → 复制 **`LOGIN_PASSWORD`** 右侧的值，粘贴到授权页面的「登录密码」输入框后点击 **「确认授权」**（使用 Secret-URL 直连模式则无需输入密码）。
 3. **打开并登录网页端 Gemini**
    - 在 Edge / Chrome / Brave 中登录你的单账号 `https://gemini.google.com/app`（建议安装为 Edge 应用窗口保持独立）。
-   - 在控制面板点击「探测窗口」确认 `Web 已就绪`，添加本地项目工作区后即可开始派发任务。
+   - 在控制面板点击「探测窗口」确认 `Web 已就绪`，添加本地项目工作区。
+4. **按需放开必要权限**
+   - 首次调用时，建议在 Gemini 网页端的连接器授权提示中，以及控制面板的「工作区与三态权限策略」里，按需将**有必要的常用权限改为「允许」**（例如读取、编辑、常用本地命令），避免每次操作都频繁弹窗打断；同时建议将 `git_push` 等不可逆/外发操作保持为 **「询问」**。
 
 ## 安全、隐私与合理使用建议
 
