@@ -430,7 +430,7 @@ public static class AgyGeminiWebUia {
         var root = AutomationElement.FromHandle(hwnd);
         var all = GetAll(root);
         var composer = FindComposer(all);
-        var stopBtn = FindButton(all, "(Stop response|Stop generating|停止生成|停止回复)");
+        var stopBtn = FindButton(all, "(Stop response|Stop generating|停止生成|停止回复|停止回答)");
         int uc, rc; AutomationElement lastResp;
         CountTurns(all, out uc, out rc, out lastResp);
         string threadTitle = ReadActiveThreadTitle(all);
@@ -539,7 +539,7 @@ public static class AgyGeminiWebUia {
           all = GetAll(root);
           int ucAfter, rcAfter; AutomationElement lrAfter;
           CountTurns(all, out ucAfter, out rcAfter, out lrAfter);
-          var stopBtn = FindButton(all, "(Stop response|Stop generating|停止生成|停止回复)");
+          var stopBtn = FindButton(all, "(Stop response|Stop generating|停止生成|停止回复|停止回答)");
           if (ucAfter > ucBefore || rcAfter > rcBefore || stopBtn != null) {
             submitted = true;
             break;
@@ -574,7 +574,7 @@ public static class AgyGeminiWebUia {
       return RunOnDesk(hDesk, isBg, delegate() {
         var root = AutomationElement.FromHandle(hwnd);
         var all = GetAll(root);
-        var stopBtn = FindButton(all, "(Stop response|Stop generating|停止生成|停止回复)");
+        var stopBtn = FindButton(all, "(Stop response|Stop generating|停止生成|停止回复|停止回答)");
         int uc, rc; AutomationElement lastResp;
         CountTurns(all, out uc, out rc, out lastResp);
         string text = (rc > baselineRespCount && lastResp != null) ? ReadElementMarkdown(lastResp) : "";
@@ -616,7 +616,7 @@ public static class AgyGeminiWebUia {
       return RunOnDesk(hDesk, isBg, delegate() {
         var root = AutomationElement.FromHandle(hwnd);
         var all = GetAll(root);
-        var stopBtn = FindButton(all, "(Stop response|Stop generating|停止生成|停止回复)");
+        var stopBtn = FindButton(all, "(Stop response|Stop generating|停止生成|停止回复|停止回答)");
         if (stopBtn != null) {
           return "{\\"ok\\":" + (TryInvoke(stopBtn) ? "true" : "false") + "}";
         }
