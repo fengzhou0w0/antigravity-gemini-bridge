@@ -1,0 +1,12 @@
+{
+  "name": "antigravity-gemini-bridge",
+  "displayName": "Antigravity Gemini Bridge",
+  "description": "单账号接入网页端 Gemini 作为 Antigravity 子代理，并内置升级版高安全本地 MCP 服务端（多工作区、SHA-256 补丁、审批引擎与可控命令执行）。",
+  "version": "2.0.0",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "打开 Gemini Bridge 控制面板",
+    "检测网页端 Gemini 与本地 MCP 连接状态",
+    "将当前项目的代码审查任务派发给网页端 Gemini 子代理"
+  ]
+}

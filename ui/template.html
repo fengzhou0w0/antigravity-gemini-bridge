@@ -1,0 +1,372 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Antigravity Gemini Bridge</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        padding: 16px;
+        background: var(--color-background-primary, #ffffff);
+        color: var(--color-text-primary, #1f2937);
+        font-family: var(--font-sans, system-ui, -apple-system, "Segoe UI", sans-serif);
+        font-size: 13px;
+        line-height: 1.5;
+      }
+      body.is-busy {
+        opacity: 0.85;
+      }
+      .container {
+        max-width: 760px;
+        margin: 0 auto;
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+      }
+      .header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+      .title {
+        font-size: 16px;
+        font-weight: 700;
+        margin: 0;
+      }
+      .subtitle {
+        font-size: 11px;
+        color: var(--color-text-secondary, #6b7280);
+      }
+      .badges {
+        display: flex;
+        gap: 6px;
+        flex-wrap: wrap;
+        align-items: center;
+      }
+      .badge {
+        font-size: 11px;
+        font-weight: 600;
+        padding: 2px 8px;
+        border-radius: 999px;
+        border: 1px solid var(--color-border-primary, #e5e7eb);
+        background: var(--color-background-secondary, #f3f4f6);
+        color: var(--color-text-secondary, #4b5563);
+      }
+      .badge-ok {
+        background: var(--color-background-success, #ecfdf5);
+        color: var(--color-text-success, #047857);
+        border-color: var(--color-border-success, #a7f3d0);
+      }
+      .badge-warn {
+        background: var(--color-background-warning, #fffbeb);
+        color: var(--color-text-warning, #b45309);
+        border-color: var(--color-border-warning, #fde68a);
+      }
+      .badge-danger {
+        background: rgba(220, 38, 38, 0.1);
+        color: #dc2626;
+        border-color: rgba(220, 38, 38, 0.35);
+      }
+      .card {
+        background: var(--color-background-secondary, #f9fafb);
+        border: 1px solid var(--color-border-primary, #e5e7eb);
+        border-radius: 10px;
+        padding: 12px 14px;
+      }
+      .card-title {
+        font-size: 13px;
+        font-weight: 600;
+        margin: 0 0 8px 0;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+      .hint {
+        font-size: 11px;
+        color: var(--color-text-secondary, #6b7280);
+      }
+      .row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+      .between {
+        justify-content: space-between;
+      }
+      .form-grid {
+        display: grid;
+        grid-template-columns: 1fr 110px;
+        gap: 8px;
+        margin-top: 8px;
+      }
+      .field {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+      .field label {
+        font-size: 11px;
+        color: var(--color-text-secondary, #6b7280);
+      }
+      input[type='text'],
+      input[type='number'],
+      select {
+        width: 100%;
+        padding: 6px 8px;
+        border-radius: 6px;
+        border: 1px solid var(--color-border-primary, #d1d5db);
+        background: var(--color-background-primary, #ffffff);
+        color: var(--color-text-primary, #1f2937);
+        font-family: inherit;
+        font-size: 12px;
+      }
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 5px 10px;
+        border-radius: 6px;
+        border: 1px solid var(--color-border-primary, #d1d5db);
+        background: var(--color-background-primary, #ffffff);
+        color: var(--color-text-primary, #1f2937);
+        font-size: 12px;
+        font-weight: 500;
+        cursor: pointer;
+      }
+      .btn:hover {
+        background: var(--color-background-tertiary, #f3f4f6);
+      }
+      .btn-primary {
+        background: #0f766e;
+        border-color: #0f766e;
+        color: #ffffff;
+      }
+      .btn-primary:hover {
+        background: #115e59;
+      }
+      .btn-danger {
+        background: #dc2626;
+        border-color: #dc2626;
+        color: #ffffff;
+      }
+      .btn-danger:hover {
+        background: #b91c1c;
+      }
+      .url-row {
+        display: flex;
+        gap: 6px;
+        align-items: center;
+        margin-top: 4px;
+      }
+      .mono-box {
+        flex: 1;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 11px;
+        padding: 6px 8px;
+        border-radius: 6px;
+        border: 1px solid var(--color-border-primary, #d1d5db);
+        background: var(--color-background-primary, #ffffff);
+        word-break: break-all;
+      }
+      .secrets-box {
+        margin-top: 8px;
+        padding-top: 8px;
+        border-top: 1px dashed var(--color-border-primary, #d1d5db);
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+      .ws-item,
+      .apr-item,
+      .job-item {
+        border-top: 1px solid var(--color-border-primary, #e5e7eb);
+        padding-top: 10px;
+        margin-top: 10px;
+      }
+      .ws-item:first-child,
+      .apr-item:first-child,
+      .job-item:first-child {
+        border-top: none;
+        padding-top: 0;
+        margin-top: 0;
+      }
+      .policy-grid {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 6px;
+        margin-top: 8px;
+      }
+      pre {
+        margin: 6px 0;
+        padding: 8px;
+        border-radius: 6px;
+        border: 1px solid var(--color-border-primary, #d1d5db);
+        background: var(--color-background-primary, #ffffff);
+        font-size: 11px;
+        overflow-x: auto;
+        max-height: 150px;
+      }
+      .toast {
+        position: fixed;
+        right: 16px;
+        bottom: 16px;
+        z-index: 9999;
+        padding: 8px 12px;
+        border-radius: 8px;
+        background: #0f766e;
+        color: #ffffff;
+        font-size: 12px;
+        opacity: 0;
+        transform: translateY(8px);
+        transition: opacity 0.2s, transform 0.2s;
+        pointer-events: none;
+      }
+      .toast.show {
+        opacity: 1;
+        transform: translateY(0);
+      }
+      .toast.error {
+        background: #dc2626;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="container">
+      <div class="header">
+        <div>
+          <h1 class="title">Antigravity Gemini Bridge</h1>
+          <div class="subtitle">单账号网页端 Gemini 子代理 · 升级版高安全本地 MCP (v2.0)</div>
+        </div>
+        <div class="badges">
+          <span id="mcp-badge" class="badge badge-warn">MCP 未启动</span>
+          <span id="web-badge" class="badge badge-warn">Web 未连接</span>
+          <span id="apr-badge" class="badge">待审批 0</span>
+          <button id="btn-refresh" class="btn">刷新</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">
+          <span>快速上手向导（零命令行）</span>
+          <span class="hint">按顺序完成以下 3 步即可直接派活</span>
+        </div>
+        <div class="badges">
+          <span id="step-1" class="badge badge-warn">1. 启动本地 MCP 服务</span>
+          <span id="step-2" class="badge badge-warn">2. 添加项目文件夹</span>
+          <span id="step-3" class="badge badge-warn">3. 打开并登录网页端 Gemini</span>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">
+          <span>本地 MCP 服务与配对地址</span>
+          <div class="row">
+            <button id="btn-mcp-toggle" class="btn">展开配置</button>
+            <button id="btn-mcp-start" class="btn btn-primary">启动</button>
+            <button id="btn-mcp-restart" class="btn">重启</button>
+            <button id="btn-mcp-stop" class="btn btn-danger">停止</button>
+          </div>
+        </div>
+        <div id="mcp-collapsed-hint" class="hint">已收起以保护隐私（公网域名、配对地址与凭据已隐藏）。</div>
+        <div id="mcp-config-body" style="display: none">
+          <div class="form-grid">
+            <div class="field">
+              <label for="inp-public-url">公网域名 (PUBLIC_URL)</label>
+              <input id="inp-public-url" type="text" placeholder="https://your-domain.ts.net" />
+            </div>
+            <div class="field">
+              <label for="inp-port">监听端口</label>
+              <input id="inp-port" type="number" min="1024" max="65535" placeholder="8787" />
+            </div>
+          </div>
+          <div class="row" style="margin-top: 8px">
+            <button id="btn-mcp-save" class="btn">保存并应用</button>
+            <button id="btn-toggle-secrets" class="btn">显示连接凭据</button>
+          </div>
+
+          <div style="margin-top: 10px">
+            <div class="hint">OAuth 2.0 端点（推荐，需配置公网 HTTPS 转发）：</div>
+            <div class="url-row">
+              <div id="oauth-url" class="mono-box">服务未启动</div>
+              <button id="btn-copy-oauth" class="btn">复制</button>
+            </div>
+          </div>
+          <div style="margin-top: 8px">
+            <div class="hint">Secret-URL 端点（免跳转直连，请勿泄露给他人）：</div>
+            <div class="url-row">
+              <div id="secret-url" class="mono-box">服务未启动</div>
+              <button id="btn-copy-secret" class="btn">复制</button>
+            </div>
+          </div>
+
+          <div id="secrets-box" class="secrets-box" style="display: none">
+            <div class="url-row">
+              <span class="hint" style="width: 96px">LOGIN_PASSWORD</span>
+              <div id="sec-password" class="mono-box">—</div>
+              <button id="btn-copy-pwd" class="btn">复制</button>
+            </div>
+            <div class="url-row">
+              <span class="hint" style="width: 96px">CLIENT_ID</span>
+              <div id="sec-cid" class="mono-box">—</div>
+              <button id="btn-copy-cid" class="btn">复制</button>
+            </div>
+            <div class="url-row">
+              <span class="hint" style="width: 96px">CLIENT_SECRET</span>
+              <div id="sec-csecret" class="mono-box">—</div>
+              <button id="btn-copy-csecret" class="btn">复制</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">
+          <span>单账号网页端 Gemini 子代理</span>
+          <div class="row">
+            <button id="btn-web-probe" class="btn">探测窗口</button>
+            <button id="btn-web-launch" class="btn btn-primary">启动浏览器打开 Gemini</button>
+          </div>
+        </div>
+        <div id="web-detail" class="hint">尚未探测网页端 Gemini 窗口</div>
+      </div>
+
+      <div class="card">
+        <div class="card-title"><span>工作区与三态权限策略</span></div>
+        <div class="row" style="margin-bottom: 10px">
+          <input id="inp-ws-path" type="text" placeholder="输入项目绝对路径，或点右侧「选择文件夹...」" style="flex: 1" />
+          <button id="btn-ws-pick" class="btn">选择文件夹...</button>
+          <button id="btn-ws-add" class="btn btn-primary">添加工作区</button>
+        </div>
+        <div id="ws-list" class="hint">暂无工作区</div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">
+          <span>实时待审批队列</span>
+          <span id="apr-count" class="badge">0</span>
+        </div>
+        <div id="apr-list" class="hint">当前无待审批请求</div>
+      </div>
+
+      <div class="card">
+        <div class="card-title"><span>网页端 Gemini 子代理任务</span></div>
+        <div id="job-list" class="hint">暂无任务记录</div>
+      </div>
+    </div>
+
+    <div id="toast" class="toast"></div>
+    <script type="module"><!--INLINE_SCRIPT--></script>
+  </body>
+</html>

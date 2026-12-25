@@ -1,0 +1,22 @@
+{
+  "name": "antigravity-gemini-bridge",
+  "version": "2.0.0",
+  "description": "Single-account Gemini Web subagent bridge and upgraded high-security local MCP server for Antigravity.",
+  "type": "module",
+  "main": "src/plugin-mcp/index.mjs",
+  "scripts": {
+    "build": "node ui/build.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "start:local-mcp": "node src/local-mcp/server.mjs",
+    "start:plugin-mcp": "node src/plugin-mcp/index.mjs",
+    "install-plugin": "node scripts/install-plugin.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/ext-apps": "^2.2.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  }
+}

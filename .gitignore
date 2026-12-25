@@ -1,0 +1,27 @@
+# Dependencies
+node_modules/
+
+# Runtime & user data (may contain credentials, tokens, workspace paths, logs)
+/data/
+/local-mcp/
+*.log
+*.tmp
+.env
+.env.*
+credentials.json
+settings.json
+runtime.json
+permissions.json
+sessions.json
+approvals.json
+progress.json
+notes.json
+subagent-jobs.json
+session-threads.json
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/

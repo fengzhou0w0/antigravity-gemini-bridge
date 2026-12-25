@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "gb": {
+      "command": "node",
+      "args": ["${PLUGIN_ROOT}/src/plugin-mcp/index.mjs", "--data-dir=${PLUGIN_DATA}"]
+    }
+  }
+}
