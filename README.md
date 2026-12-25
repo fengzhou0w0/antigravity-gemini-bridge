@@ -9,7 +9,7 @@
 
 ## 核心能力
 
-- **高安全本地 MCP 服务端（20 个工具）**（设计参考 `Sword-New-New/Gemini-Bridge`）
+- **高安全本地 MCP 服务端（20 个工具）**（设计参考 [Sword-New-New/Gemini-Bridge](https://github.com/Sword-New-New/Gemini-Bridge)）
   - 只读探查：`file_access_scope`、`list_directory`、`search_files`、`read_file`、`read_lines`、`read_project_files`
   - 安全编辑：`apply_patch`（SHA-256 乐观锁）、`patch_project_files`、`write_file`、`write_project_files`、`move_file`、`delete_file`（两段式移入回收站）
   - Git 操作：`git_read`、`git_write`（参数数组调用，避免 shell 注入）
@@ -17,7 +17,7 @@
   - 鉴权：支持 OAuth 2.0 PKCE + 动态客户端注册，以及免跳转 256-bit Secret-URL 模式
   - 控制面隔离：`/internal/*` 仅监听本机回环并校验 `X-Bridge-Control-Token`
   - **默认三态权限策略**：新工作区默认除 `git_push` 为 `ask`（需人工审批）外，其余读写与本地命令操作默认为 `allow`；可在控制面板中按工作区随时调整为 `allow` / `ask` / `deny`
-- **单账号网页端 Gemini 子代理驱动**（设计参考 `amlyczz/dsh-agy-link`）
+- **单账号网页端 Gemini 子代理驱动**（设计参考 [amlyczz/dsh-agy-link](https://github.com/amlyczz/dsh-agy-link)）
   - 基于纯 C# 5 Windows UI Automation，支持驱动 Edge / Chrome / Brave 中的 Gemini 网页端（或可选 `Gemini.exe`）
   - 派发任务时自动尝试切换至「任务」模式，支持会话线程持久化复用、发送后状态校验、自然语言提示词拼接、Markdown 回复采集、接管检测与一键停止
 - **Antigravity 插件工具（9 个 + App-only 面板辅助接口）**
