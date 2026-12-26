@@ -1,6 +1,20 @@
-# Antigravity Gemini Bridge
+<h1 align="center">Antigravity Gemini Bridge</h1>
 
-面向 **Antigravity** 的本地 MCP 插件：内置高安全本地 MCP 服务端与单账号网页端 Gemini 子代理驱动，用于在自己的开发机上将代码审查、调研或阶段性修复任务交给已登录的 Gemini 网页端协同处理。
+<img align="left" width="112" height="112" src="./assets/logo.svg" alt="Antigravity Gemini Bridge" />
+
+面向 **Antigravity** 的本地 MCP 插件：内置高安全本地 MCP 服务端与单账号网页端 Gemini 子代理驱动。
+
+用于在自己的开发机上将代码审查、调研或阶段性修复任务交给已登录的 Gemini 网页端协同处理。
+
+<br clear="left" />
+
+<p align="center">
+  <a href="#核心能力">核心能力</a> |
+  <a href="#快速上手">快速上手</a> |
+  <a href="#安全隐私与合理使用建议">安全与隐私</a> |
+  <a href="#常用命令">常用命令</a> |
+  <a href="./LICENSE">GPL-3.0 许可证</a>
+</p>
 
 > [!WARNING]
 > **使用前请务必了解（协议与风控边界）**
