@@ -1,12 +1,16 @@
 <h1 align="center">Antigravity Gemini Bridge</h1>
 
-<img align="left" width="112" height="112" src="./assets/logo.svg" alt="Antigravity Gemini Bridge" />
-
-面向 **Antigravity** 的本地 MCP 插件：内置高安全本地 MCP 服务端与单账号网页端 Gemini 子代理驱动。
-
-用于在自己的开发机上将代码审查、调研或阶段性修复任务交给已登录的 Gemini 网页端协同处理。
-
-<br clear="left" />
+<table>
+  <tr>
+    <td width="136" align="center" valign="middle">
+      <img width="112" height="112" src="./assets/logo.svg" alt="Antigravity Gemini Bridge" />
+    </td>
+    <td valign="middle">
+      <p>面向 <strong>Antigravity</strong> 的本地 MCP 插件：内置高安全本地 MCP 服务端与单账号网页端 Gemini 子代理驱动。</p>
+      <p>用于在自己的开发机上将代码审查、调研或阶段性修复任务交给已登录的 Gemini 网页端协同处理。</p>
+    </td>
+  </tr>
+</table>
 
 <p align="center">
   <a href="#核心能力">核心能力</a> |
