@@ -32,6 +32,22 @@ const localMcp = createLocalMcpManager({ dataDir: DATA_DIR });
 const driver = createWindowsGeminiWebDriver({ dataDir: DATA_DIR });
 const orchestrator = createSubagentOrchestrator({ driver, localMcp, dataDir: DATA_DIR });
 
+function withSubagentDiagnostics(res) {
+  if (!res || typeof res !== 'object') return res;
+  if (!res.jobId && res.status !== 'busy') return res;
+  return {
+    ...res,
+    webIsGenerating: Boolean(res.webIsGenerating ?? false),
+    lastMcpToolCallAt: res.lastMcpToolCallAt ?? null,
+    lastMcpToolName: res.lastMcpToolName ?? null,
+    respCount: Number(res.respCount ?? res.baselineRespCount ?? 0),
+    baselineRespCount: Number(res.baselineRespCount ?? 0),
+    lastProgressAt: res.lastProgressAt ?? null,
+    idleSinceLastToolMs: typeof res.idleSinceLastToolMs === 'number' ? res.idleSinceLastToolMs : null,
+    pendingNotesCount: Number(res.pendingNotesCount ?? 0),
+  };
+}
+
 function readSavedLocalMcpConfig() {
   const settings = readJsonSafe(path.join(localMcp.localDataDir, 'settings.json'), {}) || {};
   const creds = readJsonSafe(path.join(localMcp.localDataDir, 'credentials.json'), null);
@@ -133,7 +149,7 @@ server.registerTool(
   'gemini_subagent_run',
   {
     title: '派发任务给网页端 Gemini 子代理',
-    description: '以单账号驱动网页端 Gemini 执行调研/审阅/编码任务，自动绑定本地 MCP 会话凭证并实时回收进度、审批需求与最终 Markdown 回复。',
+    description: '以单账号驱动网页端 Gemini 执行调研/审阅/编码任务，自动绑定本地 MCP 会话凭证并实时回收进度、审批需求、诊断状态（webIsGenerating/lastMcpToolCallAt/lastMcpToolName/respCount/baselineRespCount/lastProgressAt/idleSinceLastToolMs/pendingNotesCount）与最终 Markdown 回复。',
     inputSchema: {
       task: z.string().min(1).describe('交给网页端 Gemini 子代理的任务描述'),
       projectDir: z.string().optional().describe('可选本地工作区根目录（自动登记并绑定给该会话）'),
@@ -145,7 +161,7 @@ server.registerTool(
     },
   },
   async (args) => {
-    const res = await orchestrator.runTask(args);
+    const res = withSubagentDiagnostics(await orchestrator.runTask(args));
     return {
       content: [{ type: 'text', text: JSON.stringify(res, null, 2) }],
       structuredContent: res,
@@ -157,13 +173,14 @@ server.registerTool(
   'gemini_subagent_status',
   {
     title: '查询网页端 Gemini 子代理任务状态',
-    description: '轮询或获取指定 jobId 的最新状态、实时进度 timeline、待审批列表与最终回复。',
+    description: '轮询或获取指定 jobId 的最新状态、实时进度 timeline、待审批列表、诊断字段（webIsGenerating/lastMcpToolCallAt/lastMcpToolName/respCount/baselineRespCount/lastProgressAt/idleSinceLastToolMs/pendingNotesCount）与最终回复。可选 waitUntilChangeMs 实现后端长轮询等待变化或终态提前返回。',
     inputSchema: {
       jobId: z.string().min(1),
+      waitUntilChangeMs: z.number().int().min(0).max(120_000).optional().describe('可选等待变化毫秒数（默认 0，范围 0~120000）；大于 0 时在 status/progressUpdates/pendingApprovals/response 长度/webIsGenerating/lastMcpToolCallAt 任一变化或进入终态时提前返回'),
     },
   },
-  async ({ jobId }) => {
-    const res = await orchestrator.getJobStatus(jobId);
+  async ({ jobId, waitUntilChangeMs = 0 }) => {
+    const res = withSubagentDiagnostics(await orchestrator.getJobStatus(jobId, { waitUntilChangeMs }));
     return {
       content: [{ type: 'text', text: JSON.stringify(res, null, 2) }],
       structuredContent: res,
@@ -175,16 +192,17 @@ server.registerTool(
   'gemini_subagent_steer',
   {
     title: '向运行中的子代理发送中途引导指令',
-    description: '通过本地 MCP 的 owner_notes 机制向正在执行任务的网页端 Gemini 发送补充要求或纠偏指令。',
+    description: '通过本地 MCP 的 owner_notes 机制向正在执行任务的网页端 Gemini 发送补充要求或纠偏指令（依赖网页端下一次 MCP 工具调用带回）；可选 fallbackToUia 在网页未生成时通过 UIA 同线程追加跟进消息。',
     inputSchema: {
       jobId: z.string().min(1),
       text: z.string().min(1),
       mode: z.enum(['steer', 'note']).optional().describe('默认 steer'),
+      fallbackToUia: z.boolean().optional().describe('当网页端未在生成（webIsGenerating=false）时，是否通过 UIA 在同一对话线程追加简短跟进消息，默认 false'),
     },
     _meta: { ui: { visibility: ['model', 'app'] } },
   },
-  async ({ jobId, text, mode = 'steer' }) => {
-    const res = await orchestrator.steerJob(jobId, text, mode);
+  async ({ jobId, text, mode = 'steer', fallbackToUia = false }) => {
+    const res = await orchestrator.steerJob(jobId, text, mode, { fallbackToUia });
     return {
       content: [{ type: 'text', text: JSON.stringify(res, null, 2) }],
       structuredContent: res,

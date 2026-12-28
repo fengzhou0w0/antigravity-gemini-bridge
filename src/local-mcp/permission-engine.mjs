@@ -25,6 +25,8 @@ const VALID_POLICY_VALUES = new Set(['allow', 'ask', 'deny']);
 const VALID_SESSION_MODES = new Set(['inherit', 'read_only', 'ask', 'paused']);
 const COMPOUND_SHELL_RE = /(&&|\|\||[;|><`\r\n]|\$\()/;
 const HIGH_RISK_CATEGORIES = new Set(['delete', 'git_push']);
+const WRITE_CATEGORIES = new Set(['write', 'delete', 'git_write']);
+const MAX_SESSION_TOOL_ACTIVITY = 100;
 
 export function extractSafeCommandPrefix(command) {
   if (typeof command !== 'string') return null;
@@ -58,6 +60,58 @@ export function createPermissionEngine({ dataDir, defaultApprovalWaitMs = 0 }) {
   let approvals = readJsonSafe(approvalsPath, []);
   let progressUpdates = readJsonSafe(progressPath, []);
   let ownerNotes = readJsonSafe(notesPath, []);
+  let lastMcpToolCallAt = null;
+  let lastMcpToolName = null;
+  const sessionToolActivity = new Map();
+  const activeWritesBySession = new Map();
+
+  function acquireWrite(sessionId) {
+    const normalizedSession = typeof sessionId === 'string' && sessionId.trim() ? sessionId.trim() : null;
+    const token = crypto.randomBytes(6).toString('hex');
+    if (normalizedSession) {
+      let set = activeWritesBySession.get(normalizedSession);
+      if (!set) {
+        set = new Set();
+        activeWritesBySession.set(normalizedSession, set);
+      }
+      set.add(token);
+    }
+    let released = false;
+    return {
+      sessionId: normalizedSession,
+      token,
+      release() {
+        if (released) return false;
+        released = true;
+        return releaseWrite(normalizedSession, token);
+      },
+    };
+  }
+
+  function releaseWrite(sessionId, token = null) {
+    const normalizedSession = typeof sessionId === 'string' && sessionId.trim() ? sessionId.trim() : null;
+    if (!normalizedSession) return false;
+    const set = activeWritesBySession.get(normalizedSession);
+    if (!set || set.size === 0) return false;
+    if (token) {
+      const deleted = set.delete(token);
+      if (set.size === 0) activeWritesBySession.delete(normalizedSession);
+      return deleted;
+    }
+    const first = set.values().next().value;
+    if (first !== undefined) {
+      set.delete(first);
+      if (set.size === 0) activeWritesBySession.delete(normalizedSession);
+      return true;
+    }
+    return false;
+  }
+
+  function getActiveWriteCount(sessionId) {
+    const normalizedSession = typeof sessionId === 'string' && sessionId.trim() ? sessionId.trim() : null;
+    if (!normalizedSession) return 0;
+    return activeWritesBySession.get(normalizedSession)?.size || 0;
+  }
 
   function savePolicies() {
     writeJsonAtomic(policiesPath, policies);
@@ -201,11 +255,19 @@ export function createPermissionEngine({ dataDir, defaultApprovalWaitMs = 0 }) {
   function getSession(sessionId) {
     if (!sessionId || typeof sessionId !== 'string') return null;
     const trimmed = sessionId.trim();
-    return sessions[trimmed] || null;
+    const rec = sessions[trimmed];
+    if (!rec) return null;
+    const activity = sessionToolActivity.get(trimmed);
+    return {
+      ...rec,
+      lastMcpToolCallAt: activity?.lastMcpToolCallAt || null,
+      lastMcpToolName: activity?.lastMcpToolName || null,
+    };
   }
 
   function setSessionMode(sessionId, mode) {
-    const rec = getSession(sessionId);
+    const trimmed = typeof sessionId === 'string' ? sessionId.trim() : '';
+    const rec = trimmed ? sessions[trimmed] : null;
     if (!rec) throw new BridgeError(ERROR_CODES.SESSION_REQUIRED, `未找到会话凭证: ${sessionId}`);
     if (!VALID_SESSION_MODES.has(mode)) {
       throw new BridgeError(ERROR_CODES.INVALID_PATH, `无效的会话模式: ${mode}`);
@@ -218,7 +280,8 @@ export function createPermissionEngine({ dataDir, defaultApprovalWaitMs = 0 }) {
   }
 
   function setSessionProject(sessionId, projectId) {
-    const rec = getSession(sessionId);
+    const trimmed = typeof sessionId === 'string' ? sessionId.trim() : '';
+    const rec = trimmed ? sessions[trimmed] : null;
     if (!rec) throw new BridgeError(ERROR_CODES.SESSION_REQUIRED, `未找到会话凭证: ${sessionId}`);
     rec.projectId = projectId;
     rec.revision += 1;
@@ -228,7 +291,14 @@ export function createPermissionEngine({ dataDir, defaultApprovalWaitMs = 0 }) {
   }
 
   function listSessions() {
-    return Object.values(sessions).map((s) => ({ ...s }));
+    return Object.values(sessions).map((s) => {
+      const activity = sessionToolActivity.get(s.sessionTicket);
+      return {
+        ...s,
+        lastMcpToolCallAt: activity?.lastMcpToolCallAt || null,
+        lastMcpToolName: activity?.lastMcpToolName || null,
+      };
+    });
   }
 
   function buildAllowOptions(category, command) {
@@ -288,8 +358,23 @@ export function createPermissionEngine({ dataDir, defaultApprovalWaitMs = 0 }) {
     cwd = null,
     approvalWaitMs = defaultApprovalWaitMs,
     bypassApprovalId = null,
+    execute = null,
   }) {
     purgeExpiredApprovals();
+
+    const isWriteCategory = WRITE_CATEGORIES.has(category);
+    const runWithWriteTracking = async (approvalId) => {
+      if (typeof execute !== 'function') {
+        return { allowed: true, approvalId };
+      }
+      const lease = isWriteCategory && sessionId ? acquireWrite(sessionId) : null;
+      try {
+        const result = await execute();
+        return { allowed: true, approvalId, result };
+      } finally {
+        if (lease) lease.release();
+      }
+    };
 
     if (bypassApprovalId) {
       const apr = approvals.find((a) => a.id === bypassApprovalId);
@@ -302,7 +387,7 @@ export function createPermissionEngine({ dataDir, defaultApprovalWaitMs = 0 }) {
         apr.status = 'executed';
         apr.executedAt = new Date().toISOString();
         saveApprovals();
-        return { allowed: true, approvalId: apr.id };
+        return await runWithWriteTracking(apr.id);
       }
     }
 
@@ -314,8 +399,14 @@ export function createPermissionEngine({ dataDir, defaultApprovalWaitMs = 0 }) {
       command,
     });
 
+    const hasConcurrentWrite = Boolean(isWriteCategory && sessionId && getActiveWriteCount(sessionId) > 0);
+    let escalatedForConcurrentWrite = false;
+    if (effective.decision === 'allow' && hasConcurrentWrite) {
+      effective.decision = 'ask';
+      escalatedForConcurrentWrite = true;
+    }
     if (effective.decision === 'allow') {
-      return { allowed: true, approvalId: null };
+      return await runWithWriteTracking(null);
     }
     if (effective.decision === 'deny') {
       return {
@@ -326,7 +417,7 @@ export function createPermissionEngine({ dataDir, defaultApprovalWaitMs = 0 }) {
     }
 
     const now = Date.now();
-    const allowOptions = effective.session?.mode === 'ask'
+    const allowOptions = (effective.session?.mode === 'ask' || escalatedForConcurrentWrite)
       ? []
       : buildAllowOptions(category, command);
     const approval = {
@@ -339,7 +430,9 @@ export function createPermissionEngine({ dataDir, defaultApprovalWaitMs = 0 }) {
       taskName: taskName || null,
       risk: HIGH_RISK_CATEGORIES.has(category) ? 'high' : 'normal',
       targets: Array.isArray(targets) ? targets : [],
-      summary,
+      summary: escalatedForConcurrentWrite ? (summary ? `${summary}（同一会话已有写操作正在执行中，为避免并发互踩已自动升级为需要审批）` : '同一会话已有写操作正在执行中，为避免并发互踩已自动升级为需要审批') : summary,
+      reason: escalatedForConcurrentWrite ? '同一会话已有写操作正在执行中，为避免并发互踩已自动升级为需要审批' : null,
+      concurrentWrite: escalatedForConcurrentWrite,
       diff: diff || null,
       command: command || null,
       cwd: cwd || null,
@@ -372,7 +465,7 @@ export function createPermissionEngine({ dataDir, defaultApprovalWaitMs = 0 }) {
           decided.status = 'executed';
           decided.executedAt = new Date().toISOString();
           saveApprovals();
-          return { allowed: true, approvalId: decided.id };
+          return await runWithWriteTracking(decided.id);
         }
         return {
           allowed: false,
@@ -388,6 +481,7 @@ export function createPermissionEngine({ dataDir, defaultApprovalWaitMs = 0 }) {
       allowed: false,
       pending: true,
       approval,
+      ...(escalatedForConcurrentWrite ? { concurrentWrite: true, reason: '同一会话已有写操作正在执行中，为避免并发互踩已自动升级为需要审批' } : {}),
     };
   }
 
@@ -548,6 +642,69 @@ export function createPermissionEngine({ dataDir, defaultApprovalWaitMs = 0 }) {
     return delivered;
   }
 
+  function recordToolCall({ sessionId = null, toolName = null, at = null } = {}) {
+    const timestamp = at || new Date().toISOString();
+    const normalizedTool = typeof toolName === 'string' && toolName.trim() ? toolName.trim() : null;
+    const normalizedSession = typeof sessionId === 'string' && sessionId.trim() ? sessionId.trim() : null;
+    lastMcpToolCallAt = timestamp;
+    if (normalizedTool) {
+      lastMcpToolName = normalizedTool;
+    }
+    if (normalizedSession) {
+      const prev = sessionToolActivity.get(normalizedSession) || {
+        lastMcpToolCallAt: null,
+        lastMcpToolName: null,
+      };
+      if (sessionToolActivity.has(normalizedSession)) {
+        sessionToolActivity.delete(normalizedSession);
+      }
+      sessionToolActivity.set(normalizedSession, {
+        lastMcpToolCallAt: timestamp,
+        lastMcpToolName: normalizedTool || prev.lastMcpToolName,
+      });
+      while (sessionToolActivity.size > MAX_SESSION_TOOL_ACTIVITY) {
+        const oldestKey = sessionToolActivity.keys().next().value;
+        sessionToolActivity.delete(oldestKey);
+      }
+    }
+    return {
+      lastMcpToolCallAt,
+      lastMcpToolName,
+      sessionActivity: normalizedSession ? sessionToolActivity.get(normalizedSession) : null,
+    };
+  }
+
+  function getToolActivity(sessionId = null) {
+    if (sessionId && typeof sessionId === 'string') {
+      const trimmed = sessionId.trim();
+      const act = sessionToolActivity.get(trimmed);
+      return {
+        lastMcpToolCallAt: act?.lastMcpToolCallAt || null,
+        lastMcpToolName: act?.lastMcpToolName || null,
+      };
+    }
+    const bySession = {};
+    for (const [sid, act] of sessionToolActivity.entries()) {
+      bySession[sid] = { ...act };
+    }
+    return {
+      lastMcpToolCallAt,
+      lastMcpToolName,
+      bySession,
+    };
+  }
+
+  function listPendingNotes({ sessionId = null, limit = 50 } = {}) {
+    const normalizedSession = typeof sessionId === 'string' && sessionId.trim() ? sessionId.trim() : null;
+    return ownerNotes
+      .filter((note) => {
+        if (note.status !== 'queued') return false;
+        if (!normalizedSession) return true;
+        return note.scope === 'all' || note.sessionId === normalizedSession;
+      })
+      .slice(0, limit);
+  }
+
   function listNotes(limit = 20) {
     return ownerNotes.slice(0, limit);
   }
@@ -570,5 +727,11 @@ export function createPermissionEngine({ dataDir, defaultApprovalWaitMs = 0 }) {
     enqueueNote,
     drainNotesForSession,
     listNotes,
+    listPendingNotes,
+    recordToolCall,
+    getToolActivity,
+    acquireWrite,
+    releaseWrite,
+    getActiveWriteCount,
   };
 }

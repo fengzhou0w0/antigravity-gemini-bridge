@@ -119,16 +119,16 @@ export function registerGitTools(mcpServer, { registry, permissions }) {
           command: `git ${gitArgs.join(' ')}`,
           cwd: proj.path,
           bypassApprovalId: approval_id || null,
+          execute: async () => {
+            const output = runGit(proj.path, gitArgs, 30_000);
+            return { ok: true, project: proj.id, op, output: output.slice(0, 16_000) };
+          },
         });
         if (!gate.allowed) {
           return wrapToolResult({ ok: false, status: gate.pending ? 'pending' : 'denied', approval: gate.approval, reason: gate.reason });
         }
 
-        const output = runGit(proj.path, gitArgs, 30_000);
-        return wrapToolResult(
-          { ok: true, project: proj.id, op, output: output.slice(0, 16_000) },
-          { permissions, sessionId },
-        );
+        return wrapToolResult(gate.result, { permissions, sessionId });
       } catch (err) {
         return wrapToolError(err);
       }

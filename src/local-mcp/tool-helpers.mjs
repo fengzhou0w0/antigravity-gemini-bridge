@@ -1,8 +1,11 @@
 import { BridgeError, ERROR_CODES } from '../common/types.mjs';
 
-export function wrapToolResult(payload, { permissions, sessionId = null } = {}) {
+export function wrapToolResult(payload, { permissions, sessionId = null, toolName = null } = {}) {
   const out = { ...payload };
   if (permissions) {
+    if (typeof permissions.recordToolCall === 'function') {
+      permissions.recordToolCall({ sessionId, toolName });
+    }
     const notes = permissions.drainNotesForSession(sessionId);
     if (notes.length > 0) {
       out.owner_notes = notes;

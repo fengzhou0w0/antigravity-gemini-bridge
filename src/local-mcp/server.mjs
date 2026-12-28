@@ -131,6 +131,17 @@ function buildMcpInstance({ registry, permissions, commandRunner, dataDir, delet
       instructions: SERVER_INSTRUCTIONS,
     },
   );
+  const originalRegisterTool = mcp.registerTool.bind(mcp);
+  mcp.registerTool = (name, config, cb) => {
+    const wrappedCb = async (args, extra) => {
+      const sid = typeof args?.session_id === 'string' && args.session_id.trim()
+        ? args.session_id.trim()
+        : null;
+      permissions.recordToolCall({ sessionId: sid, toolName: name });
+      return await cb(args, extra);
+    };
+    return originalRegisterTool(name, config, wrappedCb);
+  };
   registerFileTools(mcp, { registry, permissions });
   registerEditTools(mcp, { registry, permissions, dataDir, deleteSecret });
   registerGitTools(mcp, { registry, permissions });
@@ -263,6 +274,7 @@ export async function createLocalMcpServer(options = {}) {
 
     try {
       if (req.method === 'GET' && pathname === '/internal/status') {
+        const toolActivity = permissions.getToolActivity();
         const ws = registry.listProjects();
         sendJson(res, 200, {
           ok: true,
@@ -281,6 +293,10 @@ export async function createLocalMcpServer(options = {}) {
           activeCalls: commandRunner.listActiveCalls(),
           progressUpdates: permissions.listProgress({ limit: 30 }),
           notes: permissions.listNotes(20),
+          pendingNotes: permissions.listPendingNotes({ limit: 50 }),
+          lastMcpToolCallAt: toolActivity.lastMcpToolCallAt,
+          lastMcpToolName: toolActivity.lastMcpToolName,
+          sessionToolActivity: toolActivity.bySession,
         });
         return;
       }

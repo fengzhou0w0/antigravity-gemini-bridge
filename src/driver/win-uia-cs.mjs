@@ -465,6 +465,18 @@ public static class AgyGeminiWebUia {
       return RunOnDesk(hDesk, isBg, delegate() {
         var root = AutomationElement.FromHandle(hwnd);
         var all = GetAll(root);
+        var activeStopBtn = FindButton(all, "(Stop response|Stop generating|停止生成|停止回复|停止回答)");
+        int waitAttempts = 0;
+        while (activeStopBtn != null && waitAttempts < 8) {
+          Thread.Sleep(500);
+          all = GetAll(root);
+          activeStopBtn = FindButton(all, "(Stop response|Stop generating|停止生成|停止回复|停止回答)");
+          waitAttempts++;
+        }
+        if (activeStopBtn != null) {
+          return "{\\"ok\\":false,\\"error\\":\\"WEB_GENERATING: Gemini Web is still generating a response\\"}";
+        }
+
         if (startNewChat) {
           var newBtn = FindClickable(all, "^(New chat|新对话|发起新对话|Gemini\\\\s*[–-]\\\\s*发起新对话)$");
           if (newBtn != null) {
@@ -482,7 +494,26 @@ public static class AgyGeminiWebUia {
         EnsureTaskMode(root, ref all);
 
         int ucBefore, rcBefore; AutomationElement lr;
-        CountTurns(all, out ucBefore, out rcBefore, out lr);
+        ucBefore = 0;
+        rcBefore = 0;
+        lr = null;
+        int prevUc = -1;
+        int prevRc = -1;
+        for (int sample = 0; sample < 6; sample++) {
+          int curUc, curRc;
+          AutomationElement curLr;
+          CountTurns(all, out curUc, out curRc, out curLr);
+          ucBefore = curUc;
+          rcBefore = curRc;
+          lr = curLr;
+          if (curUc == prevUc && curRc == prevRc) {
+            break;
+          }
+          prevUc = curUc;
+          prevRc = curRc;
+          Thread.Sleep(250);
+          all = GetAll(root);
+        }
 
         var composer = FindComposer(all);
         if (composer == null) {

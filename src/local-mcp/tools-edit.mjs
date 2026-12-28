@@ -85,22 +85,22 @@ export function registerEditTools(mcpServer, { registry, permissions, dataDir, d
           summary: `局部修改 ${safe.relPosix} (${diffInfo.summary})`,
           diff: diffInfo.diff,
           bypassApprovalId: approval_id || null,
+          execute: async () => {
+            atomicWriteFileSync(safe.absPath, nextText);
+            return {
+              ok: true,
+              project: proj.id,
+              path: safe.relPosix,
+              new_sha256: sha256Text(nextText),
+              diff_summary: diffInfo.summary,
+            };
+          },
         });
         if (!gate.allowed) {
           return wrapToolResult({ ok: false, status: gate.pending ? 'pending' : 'denied', approval: gate.approval, reason: gate.reason });
         }
 
-        atomicWriteFileSync(safe.absPath, nextText);
-        return wrapToolResult(
-          {
-            ok: true,
-            project: proj.id,
-            path: safe.relPosix,
-            new_sha256: sha256Text(nextText),
-            diff_summary: diffInfo.summary,
-          },
-          { permissions, sessionId },
-        );
+        return wrapToolResult(gate.result, { permissions, sessionId });
       } catch (err) {
         return wrapToolError(err);
       }
@@ -157,21 +157,24 @@ export function registerEditTools(mcpServer, { registry, permissions, dataDir, d
           summary: `批量局部修改 ${prepared.length} 个文件`,
           diff: diffs.join('\n\n'),
           bypassApprovalId: approval_id || null,
+          execute: async () => {
+            const results = [];
+            for (const item of prepared) {
+              atomicWriteFileSync(item.safe.absPath, item.nextText);
+              results.push({
+                path: item.safe.relPosix,
+                new_sha256: sha256Text(item.nextText),
+                diff_summary: item.summary,
+              });
+            }
+            return { ok: true, project: proj.id, files: results };
+          },
         });
         if (!gate.allowed) {
           return wrapToolResult({ ok: false, status: gate.pending ? 'pending' : 'denied', approval: gate.approval, reason: gate.reason });
         }
 
-        const results = [];
-        for (const item of prepared) {
-          atomicWriteFileSync(item.safe.absPath, item.nextText);
-          results.push({
-            path: item.safe.relPosix,
-            new_sha256: sha256Text(item.nextText),
-            diff_summary: item.summary,
-          });
-        }
-        return wrapToolResult({ ok: true, project: proj.id, files: results }, { permissions, sessionId });
+        return wrapToolResult(gate.result, { permissions, sessionId });
       } catch (err) {
         return wrapToolError(err);
       }
@@ -211,16 +214,16 @@ export function registerEditTools(mcpServer, { registry, permissions, dataDir, d
           summary: `${oldText ? '覆盖' : '创建'} ${safe.relPosix} (${diffInfo.summary})`,
           diff: diffInfo.diff,
           bypassApprovalId: approval_id || null,
+          execute: async () => {
+            atomicWriteFileSync(safe.absPath, content);
+            return { ok: true, project: proj.id, path: safe.relPosix, sha256: sha256Text(content), diff_summary: diffInfo.summary };
+          },
         });
         if (!gate.allowed) {
           return wrapToolResult({ ok: false, status: gate.pending ? 'pending' : 'denied', approval: gate.approval, reason: gate.reason });
         }
 
-        atomicWriteFileSync(safe.absPath, content);
-        return wrapToolResult(
-          { ok: true, project: proj.id, path: safe.relPosix, sha256: sha256Text(content), diff_summary: diffInfo.summary },
-          { permissions, sessionId },
-        );
+        return wrapToolResult(gate.result, { permissions, sessionId });
       } catch (err) {
         return wrapToolError(err);
       }
@@ -266,17 +269,20 @@ export function registerEditTools(mcpServer, { registry, permissions, dataDir, d
           summary: `批量写入 ${prepared.length} 个文件`,
           diff: diffs.join('\n\n'),
           bypassApprovalId: approval_id || null,
+          execute: async () => {
+            const results = [];
+            for (const item of prepared) {
+              atomicWriteFileSync(item.safe.absPath, item.content);
+              results.push({ path: item.safe.relPosix, sha256: sha256Text(item.content), diff_summary: item.summary });
+            }
+            return { ok: true, project: proj.id, files: results };
+          },
         });
         if (!gate.allowed) {
           return wrapToolResult({ ok: false, status: gate.pending ? 'pending' : 'denied', approval: gate.approval, reason: gate.reason });
         }
 
-        const results = [];
-        for (const item of prepared) {
-          atomicWriteFileSync(item.safe.absPath, item.content);
-          results.push({ path: item.safe.relPosix, sha256: sha256Text(item.content), diff_summary: item.summary });
-        }
-        return wrapToolResult({ ok: true, project: proj.id, files: results }, { permissions, sessionId });
+        return wrapToolResult(gate.result, { permissions, sessionId });
       } catch (err) {
         return wrapToolError(err);
       }
@@ -316,13 +322,16 @@ export function registerEditTools(mcpServer, { registry, permissions, dataDir, d
           targets: [src.relPosix, dst.relPosix],
           summary: `移动 ${src.relPosix} -> ${dst.relPosix}`,
           bypassApprovalId: approval_id || null,
+          execute: async () => {
+            ensureDir(path.dirname(dst.absPath));
+            fs.renameSync(src.absPath, dst.absPath);
+            return { ok: true, project: proj.id, from: src.relPosix, to: dst.relPosix };
+          },
         });
         if (!gate.allowed) {
           return wrapToolResult({ ok: false, status: gate.pending ? 'pending' : 'denied', approval: gate.approval, reason: gate.reason });
         }
-        ensureDir(path.dirname(dst.absPath));
-        fs.renameSync(src.absPath, dst.absPath);
-        return wrapToolResult({ ok: true, project: proj.id, from: src.relPosix, to: dst.relPosix }, { permissions, sessionId });
+        return wrapToolResult(gate.result, { permissions, sessionId });
       } catch (err) {
         return wrapToolError(err);
       }
@@ -383,21 +392,20 @@ export function registerEditTools(mcpServer, { registry, permissions, dataDir, d
           targets: [safe.relPosix],
           summary: `移入回收站: ${safe.relPosix}`,
           bypassApprovalId: approval_id || null,
+          execute: async () => {
+            ensureDir(trashDir);
+            const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+            const trashName = `${stamp}-${crypto.randomBytes(3).toString('hex')}-${path.basename(safe.absPath)}`;
+            const trashDest = path.join(trashDir, trashName);
+            fs.renameSync(safe.absPath, trashDest);
+            return { ok: true, mode: 'trash', project: proj.id, path: safe.relPosix, trashed_to: trashDest };
+          },
         });
         if (!gate.allowed) {
           return wrapToolResult({ ok: false, status: gate.pending ? 'pending' : 'denied', approval: gate.approval, reason: gate.reason });
         }
 
-        ensureDir(trashDir);
-        const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-        const trashName = `${stamp}-${crypto.randomBytes(3).toString('hex')}-${path.basename(safe.absPath)}`;
-        const trashDest = path.join(trashDir, trashName);
-        fs.renameSync(safe.absPath, trashDest);
-
-        return wrapToolResult(
-          { ok: true, mode: 'trash', project: proj.id, path: safe.relPosix, trashed_to: trashDest },
-          { permissions, sessionId },
-        );
+        return wrapToolResult(gate.result, { permissions, sessionId });
       } catch (err) {
         return wrapToolError(err);
       }

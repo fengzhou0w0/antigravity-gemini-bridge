@@ -35,9 +35,11 @@
   - 鉴权：支持 OAuth 2.0 PKCE + 动态客户端注册，以及免跳转 256-bit Secret-URL 模式
   - 控制面隔离：`/internal/*` 仅监听本机回环并校验 `X-Bridge-Control-Token`
   - **默认三态权限策略**：新工作区默认除 `git_push` 为 `ask`（需人工审批）外，其余读写与本地命令操作默认为 `allow`；可在控制面板中按工作区随时调整为 `allow` / `ask` / `deny`
+  - **并发写保护与活动观测**：工具层已接入同会话并发写操作追踪，检测到并发写/删/`git_write` 时自动升级为 `ask` 审批；`/internal/status` 透出按会话与全局的 `lastMcpToolCallAt` / `lastMcpToolName`（最多保留最近 100 个会话的 LRU 活动缓存）
 - **单账号网页端 Gemini 子代理驱动**（设计参考 [amlyczz/dsh-agy-link](https://github.com/amlyczz/dsh-agy-link)）
   - 基于纯 C# 5 Windows UI Automation，支持驱动 Edge / Chrome / Brave 中的 Gemini 网页端（或可选 `Gemini.exe`）
-  - 派发任务时自动尝试切换至「任务」模式，支持会话线程持久化复用、发送后状态校验、自然语言提示词拼接、Markdown 回复采集、接管检测与一键停止
+  - 派发任务时自动尝试切换至「任务」模式，支持单账号运行租约互斥/排队保护（`BUSY`）、发送前空闲与 DOM 基线稳定校验（`WEB_GENERATING`）、双采样完成防抖、会话线程持久化复用、`AbortController` 取消联动、接管检测与一键停止
+  - **实时诊断、透明引导与长轮询**：`gemini_subagent_run` / `gemini_subagent_status` 统一透出 `webIsGenerating`、`lastMcpToolCallAt`、`lastMcpToolName`、`respCount`、`baselineRespCount`、`lastProgressAt`、`idleSinceLastToolMs`、`pendingNotesCount`；`gemini_subagent_status` 支持长轮询 `waitUntilChangeMs`（`0..120000`）；`gemini_subagent_steer` 返回 `deliveryChannel: 'owner_notes'`、`deliveryHint` 并支持可选 `fallbackToUia`（带租约与空闲探测保护）
 - **Antigravity 插件工具（9 个 + App-only 面板辅助接口）**
   - `gemini_subagent_run` / `gemini_subagent_status` / `gemini_subagent_steer` / `gemini_subagent_cancel`
   - `gemini_web_probe`、`bridge_manage_workspaces`、`bridge_manage_approvals`、`bridge_local_mcp_control`、`open_bridge_panel`
