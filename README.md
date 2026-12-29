@@ -54,8 +54,8 @@
    npm run install-plugin
    ```
 2. **配置公网接入方式（二选一：外置地址 / 内置固定中转）**
-   - **外置公网地址（Tailscale Funnel / Cloudflare Tunnel）**：本插件默认不内置任何公网域名（`DEFAULT_PUBLIC_URL` 为空）。打开 **Gemini Bridge 控制面板** → 展开「本地 MCP 服务与配对地址」→ 保持「外置公网地址」→ 填写你自己的公网 HTTPS 域名（例如 `https://your-host.example.com`），保存并启动服务。
-   - **内置固定中转（免 Tailscale）**：在同一设置区切换到「内置固定中转（免 Tailscale）」→ 点击「登录并获取固定地址」→ 浏览器完成登录后自动回填固定域名（默认连接 `https://relay.gemini-bridge.bar`，也可在高级设置里改用自建中转服务器），无需再开 Tailscale；注意流量会经过所选中转服务器转发。
+   - **外置公网地址**：本插件默认不内置任何公网域名（`DEFAULT_PUBLIC_URL` 为空）。打开 **Gemini Bridge 控制面板** → 展开「本地 MCP 服务与配对地址」→ 保持「外置公网地址」→ 填写你自己的公网 HTTPS 域名（推荐使用 Cloudflare Tunnel / Tailscale 暴露本机端口，例如 `https://your-host.example.com`），保存并启动服务。
+   - **内置固定中转**：在同一设置区切换到「内置固定中转」→ 点击「登录并获取固定地址」→ 浏览器完成登录后自动回填固定域名，无需再开 Tailscale；默认连接 `https://relay.gemini-bridge.bar`（特别感谢上游 [Sword-New-New/Gemini-Bridge](https://github.com/Sword-New-New/Gemini-Bridge) 免费提供公共固定中转服务器），也可在高级设置里改用自建中转服务器或随时点击「还原默认地址」。注意流量会经过所选中转服务器转发。
    - 在 Gemini 网页端「设置 → 已关联应用 → 自定义」中填入面板生成的 OAuth `/mcp` 地址（或免跳转 Secret-URL，内置中转模式下自动兼容 `/mcp/<token>`）。
    - **OAuth 授权验证**（使用 `/mcp` 端点时会弹出「授权连接 Antigravity Gemini Bridge」页面）：回到 **Gemini Bridge 控制面板** →「本地 MCP 服务与配对地址」→ 点击 **「展开配置」** → 点击 **「显示连接凭据」** → 复制 **`LOGIN_PASSWORD`** 右侧的值，粘贴到授权页面的「登录密码」输入框后点击 **「确认授权」**（使用 Secret-URL 直连模式则无需输入密码）。
 3. **打开并登录网页端 Gemini**
