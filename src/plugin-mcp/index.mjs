@@ -6,10 +6,19 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
 import { ensureDir, readJsonSafe, writeJsonAtomic } from '../common/store.mjs';
-import { APP_URI, DEFAULT_LOCAL_MCP_PORT, DEFAULT_PUBLIC_URL, PLUGIN_NAME, PLUGIN_VERSION } from '../common/types.mjs';
+import {
+  APP_URI,
+  DEFAULT_LOCAL_MCP_PORT,
+  DEFAULT_PUBLIC_URL,
+  DEFAULT_RELAY_SERVER_URL,
+  PLUGIN_NAME,
+  PLUGIN_VERSION,
+} from '../common/types.mjs';
 import { createWindowsGeminiWebDriver } from '../driver/win-uia-driver.mjs';
+import { startRelayBrowserLogin } from '../local-mcp/relay-client.mjs';
 import { createSubagentOrchestrator } from '../subagent/orchestrator.mjs';
 import { createLocalMcpManager } from './local-mcp-manager.mjs';
+import { createPluginUpdater } from './updater.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -31,6 +40,11 @@ ensureDir(DATA_DIR);
 const localMcp = createLocalMcpManager({ dataDir: DATA_DIR });
 const driver = createWindowsGeminiWebDriver({ dataDir: DATA_DIR });
 const orchestrator = createSubagentOrchestrator({ driver, localMcp, dataDir: DATA_DIR });
+const updater = createPluginUpdater({
+  pluginRoot: PLUGIN_ROOT,
+  dataDir: DATA_DIR,
+  stopBeforeApply: () => localMcp.stop(),
+});
 
 function withSubagentDiagnostics(res) {
   if (!res || typeof res !== 'object') return res;
@@ -51,13 +65,33 @@ function withSubagentDiagnostics(res) {
 function readSavedLocalMcpConfig() {
   const settings = readJsonSafe(path.join(localMcp.localDataDir, 'settings.json'), {}) || {};
   const creds = readJsonSafe(path.join(localMcp.localDataDir, 'credentials.json'), null);
+  const relayCreds = readJsonSafe(path.join(localMcp.localDataDir, 'relay-credentials.json'), null);
   const port = Number(settings.port || DEFAULT_LOCAL_MCP_PORT);
+  const publicMode = settings.publicMode === 'relay' ? 'relay' : 'external';
   const publicUrl = String(settings.publicUrl || DEFAULT_PUBLIC_URL).trim().replace(/\/+$/, '');
+  const relayServerUrl = String(
+    settings.relayServerUrl || relayCreds?.serverUrl || DEFAULT_RELAY_SERVER_URL,
+  ).trim().replace(/\/+$/, '') || DEFAULT_RELAY_SERVER_URL;
+  const relayOrigin = String(relayCreds?.origin || settings.relayOrigin || '').trim().replace(/\/+$/, '');
+  const relaySlug = String(relayCreds?.slug || settings.relaySlug || '').trim();
+  const hasRelayToken = Boolean(relayCreds?.token);
+  const effectivePublicUrl = publicMode === 'relay' ? relayOrigin : publicUrl;
+  const secretPath = publicMode === 'relay'
+    ? (creds?.SECRET_URL_TOKEN ? `/mcp/${creds.SECRET_URL_TOKEN}` : '')
+    : (creds?.SECRET_URL_TOKEN ? `/s/${creds.SECRET_URL_TOKEN}/mcp` : '');
   return {
     port,
+    publicMode,
     publicUrl,
-    oauthMcpUrl: publicUrl ? `${publicUrl}/mcp` : '',
-    secretMcpUrl: publicUrl && creds?.SECRET_URL_TOKEN ? `${publicUrl}/s/${creds.SECRET_URL_TOKEN}/mcp` : '',
+    effectivePublicUrl,
+    relay: {
+      serverUrl: relayServerUrl,
+      origin: relayOrigin,
+      slug: relaySlug,
+      hasToken: hasRelayToken,
+    },
+    oauthMcpUrl: effectivePublicUrl ? `${effectivePublicUrl}/mcp` : '',
+    secretMcpUrl: effectivePublicUrl && secretPath ? `${effectivePublicUrl}${secretPath}` : '',
   };
 }
 
@@ -348,50 +382,68 @@ server.registerTool(
       action: z.enum(['status', 'start', 'stop', 'restart', 'configure']),
       port: z.number().int().min(1024).max(65535).optional(),
       publicUrl: z.string().optional(),
+      publicMode: z.enum(['external', 'relay']).optional(),
+      relayServerUrl: z.string().optional(),
     },
     _meta: { ui: { visibility: ['model', 'app'] } },
   },
-  async ({ action, port, publicUrl }) => {
+  async ({ action, port, publicUrl, publicMode, relayServerUrl }) => {
     const settingsPath = path.join(localMcp.localDataDir, 'settings.json');
     const prevSettings = readJsonSafe(settingsPath, {}) || {};
     const effectivePort = port !== undefined ? Number(port) : Number(prevSettings.port || DEFAULT_LOCAL_MCP_PORT);
     const effectivePublicUrl = publicUrl !== undefined
       ? String(publicUrl).trim().replace(/\/+$/, '')
       : String(prevSettings.publicUrl || DEFAULT_PUBLIC_URL).trim().replace(/\/+$/, '');
+    const effectivePublicMode = publicMode !== undefined
+      ? publicMode
+      : (prevSettings.publicMode === 'relay' ? 'relay' : 'external');
+    const effectiveRelayServerUrl = relayServerUrl !== undefined
+      ? (String(relayServerUrl).trim().replace(/\/+$/, '') || DEFAULT_RELAY_SERVER_URL)
+      : (String(prevSettings.relayServerUrl || DEFAULT_RELAY_SERVER_URL).trim().replace(/\/+$/, '') || DEFAULT_RELAY_SERVER_URL);
+    const startOpts = {
+      port: effectivePort,
+      publicUrl: effectivePublicUrl,
+      publicMode: effectivePublicMode,
+      relayServerUrl: effectiveRelayServerUrl,
+    };
+    const nextSettings = {
+      ...prevSettings,
+      port: effectivePort,
+      publicUrl: effectivePublicUrl,
+      publicMode: effectivePublicMode,
+      relayServerUrl: effectiveRelayServerUrl,
+    };
     let result;
     if (action === 'configure') {
-      const nextSettings = {
-        ...prevSettings,
-        port: effectivePort,
-        publicUrl: effectivePublicUrl,
-      };
       writeJsonAtomic(settingsPath, nextSettings);
       const running = await localMcp.probeHealth(prevSettings.port).catch(() => null);
       if (running?.ok) {
-        result = { ok: true, health: await localMcp.restart({ port: nextSettings.port, publicUrl: nextSettings.publicUrl }) };
+        result = { ok: true, health: await localMcp.restart(startOpts) };
       } else {
         result = { ok: true, saved: nextSettings, health: null };
       }
     } else if (action === 'start') {
-      if (port !== undefined || publicUrl !== undefined) {
-        writeJsonAtomic(settingsPath, {
-          ...prevSettings,
-          port: effectivePort,
-          publicUrl: effectivePublicUrl,
-        });
+      if (
+        port !== undefined ||
+        publicUrl !== undefined ||
+        publicMode !== undefined ||
+        relayServerUrl !== undefined
+      ) {
+        writeJsonAtomic(settingsPath, nextSettings);
       }
-      result = { ok: true, health: await localMcp.start({ port: effectivePort, publicUrl: effectivePublicUrl }) };
+      result = { ok: true, health: await localMcp.start(startOpts) };
     } else if (action === 'stop') {
       result = { ok: true, ...(await localMcp.stop()) };
     } else if (action === 'restart') {
-      if (port !== undefined || publicUrl !== undefined) {
-        writeJsonAtomic(settingsPath, {
-          ...prevSettings,
-          port: effectivePort,
-          publicUrl: effectivePublicUrl,
-        });
+      if (
+        port !== undefined ||
+        publicUrl !== undefined ||
+        publicMode !== undefined ||
+        relayServerUrl !== undefined
+      ) {
+        writeJsonAtomic(settingsPath, nextSettings);
       }
-      result = { ok: true, health: await localMcp.restart({ port: effectivePort, publicUrl: effectivePublicUrl }) };
+      result = { ok: true, health: await localMcp.restart(startOpts) };
     } else {
       result = {
         ok: true,
@@ -440,16 +492,16 @@ server.registerTool(
   },
   async () => {
     const creds = readJsonSafe(path.join(localMcp.localDataDir, 'credentials.json'), null);
-    const settings = readJsonSafe(path.join(localMcp.localDataDir, 'settings.json'), {}) || {};
-    const port = Number(settings.port || DEFAULT_LOCAL_MCP_PORT);
-    const publicUrl = String(settings.publicUrl || DEFAULT_PUBLIC_URL).replace(/\/+$/, '');
+    const cfg = readSavedLocalMcpConfig();
     const data = {
       exists: Boolean(creds),
-      port,
-      publicUrl,
-      oauthMcpUrl: publicUrl ? `${publicUrl}/mcp` : '',
-      secretMcpUrl: publicUrl && creds?.SECRET_URL_TOKEN ? `${publicUrl}/s/${creds.SECRET_URL_TOKEN}/mcp` : '',
-      localMcpUrl: `http://127.0.0.1:${port}/mcp`,
+      port: cfg.port,
+      publicMode: cfg.publicMode,
+      publicUrl: cfg.publicUrl,
+      effectivePublicUrl: cfg.effectivePublicUrl,
+      oauthMcpUrl: cfg.oauthMcpUrl,
+      secretMcpUrl: cfg.secretMcpUrl,
+      localMcpUrl: `http://127.0.0.1:${cfg.port}/mcp`,
       clientId: creds?.CLIENT_ID || '',
       clientSecret: creds?.CLIENT_SECRET || '',
       loginPassword: creds?.LOGIN_PASSWORD || '',
@@ -565,6 +617,150 @@ server.registerTool(
     return {
       content: [{ type: 'text', text: data.ok ? 'copied' : (data.error || 'failed') }],
       structuredContent: data,
+    };
+  },
+);
+
+// App-only Relay login helper (hidden from LLM tool list)
+server.registerTool(
+  'bridge_relay_login',
+  {
+    title: '登录内置固定中转服务',
+    description: '仅面板 UI 使用，打开中转服务登录页并通过本机回环回调自动保存固定地址与中转凭证。',
+    inputSchema: {
+      relayServerUrl: z.string().optional(),
+    },
+    _meta: {
+      ui: { visibility: ['app'] },
+    },
+  },
+  async ({ relayServerUrl } = {}) => {
+    const settingsPath = path.join(localMcp.localDataDir, 'settings.json');
+    const relayCredsPath = path.join(localMcp.localDataDir, 'relay-credentials.json');
+    const prevSettings = readJsonSafe(settingsPath, {}) || {};
+    const targetServerUrl = String(
+      relayServerUrl || prevSettings.relayServerUrl || DEFAULT_RELAY_SERVER_URL,
+    ).trim().replace(/\/+$/, '') || DEFAULT_RELAY_SERVER_URL;
+
+    const res = await startRelayBrowserLogin({
+      relayServerUrl: targetServerUrl,
+      openBrowser: true,
+      onCredentials: async ({ serverUrl, token, origin, slug }) => {
+        writeJsonAtomic(
+          relayCredsPath,
+          {
+            serverUrl,
+            token,
+            origin,
+            slug,
+            updatedAt: new Date().toISOString(),
+          },
+          { mode: 0o600 },
+        );
+        const cur = readJsonSafe(settingsPath, {}) || {};
+        writeJsonAtomic(settingsPath, {
+          ...cur,
+          publicMode: 'relay',
+          relayServerUrl: serverUrl,
+          relayOrigin: origin,
+          relaySlug: slug,
+        });
+        const running = await localMcp.probeHealth(cur.port).catch(() => null);
+        if (running?.ok) {
+          await localMcp.restart({
+            port: Number(cur.port || DEFAULT_LOCAL_MCP_PORT),
+            publicMode: 'relay',
+            relayServerUrl: serverUrl,
+          });
+        }
+      },
+    });
+    return {
+      content: [{ type: 'text', text: res.loginUrl }],
+      structuredContent: { ok: res.ok, loginUrl: res.loginUrl, callbackPort: res.callbackPort },
+    };
+  },
+);
+
+// App-only Relay logout helper (hidden from LLM tool list)
+server.registerTool(
+  'bridge_relay_logout',
+  {
+    title: '退出内置固定中转登录',
+    description: '仅面板 UI 使用，清除本地保存的中转登录凭证与固定域名。',
+    inputSchema: {},
+    _meta: {
+      ui: { visibility: ['app'] },
+    },
+  },
+  async () => {
+    const settingsPath = path.join(localMcp.localDataDir, 'settings.json');
+    const relayCredsPath = path.join(localMcp.localDataDir, 'relay-credentials.json');
+    try {
+      if (fs.existsSync(relayCredsPath)) fs.unlinkSync(relayCredsPath);
+    } catch {
+      // ignore
+    }
+    const cur = readJsonSafe(settingsPath, {}) || {};
+    writeJsonAtomic(settingsPath, {
+      ...cur,
+      relayOrigin: '',
+      relaySlug: '',
+    });
+    const running = await localMcp.probeHealth(cur.port).catch(() => null);
+    if (running?.ok && cur.publicMode === 'relay') {
+      await localMcp.restart({
+        port: Number(cur.port || DEFAULT_LOCAL_MCP_PORT),
+        publicMode: 'relay',
+        relayServerUrl: cur.relayServerUrl || DEFAULT_RELAY_SERVER_URL,
+      });
+    }
+    return {
+      content: [{ type: 'text', text: 'ok' }],
+      structuredContent: { ok: true },
+    };
+  },
+);
+
+// App-only updater tools (hidden from LLM tool list)
+server.registerTool(
+  'bridge_check_update',
+  {
+    title: '检查插件更新',
+    description: '仅面板 UI 使用，检查 GitHub Releases 最新版本。',
+    inputSchema: {
+      force: z.boolean().optional(),
+    },
+    _meta: {
+      ui: { visibility: ['app'] },
+    },
+  },
+  async ({ force = false } = {}) => {
+    const res = await updater.checkForUpdates({ force });
+    return {
+      content: [{ type: 'text', text: JSON.stringify(res) }],
+      structuredContent: res,
+    };
+  },
+);
+
+server.registerTool(
+  'bridge_apply_update',
+  {
+    title: '一键更新插件',
+    description: '仅面板 UI 使用，下载并校验最新 Release 更新包，自动备份后覆盖插件目录。',
+    inputSchema: {
+      forceCheck: z.boolean().optional(),
+    },
+    _meta: {
+      ui: { visibility: ['app'] },
+    },
+  },
+  async ({ forceCheck = true } = {}) => {
+    const res = await updater.applyUpdate({ forceCheck });
+    return {
+      content: [{ type: 'text', text: JSON.stringify(res) }],
+      structuredContent: res,
     };
   },
 );

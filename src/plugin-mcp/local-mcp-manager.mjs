@@ -32,13 +32,20 @@ export function createLocalMcpManager({ dataDir, serverEntry = LOCAL_MCP_ENTRY }
     }
   }
 
-  async function start({ port = undefined, publicUrl = undefined } = {}) {
+  async function start({
+    port = undefined,
+    publicUrl = undefined,
+    publicMode = undefined,
+    relayServerUrl = undefined,
+  } = {}) {
     const running = await probeHealth(port);
     if (running?.ok) return running;
 
     const args = [serverEntry, `--data-dir=${localDataDir}`];
     if (port) args.push(`--port=${port}`);
     if (publicUrl) args.push(`--public-url=${publicUrl}`);
+    if (publicMode) args.push(`--public-mode=${publicMode}`);
+    if (relayServerUrl) args.push(`--relay-server-url=${relayServerUrl}`);
 
     const child = spawn(process.execPath, args, {
       detached: true,

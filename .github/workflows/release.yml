@@ -1,0 +1,62 @@
+name: Release Plugin Package
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build UI panel
+        run: npm run build
+
+      - name: Run tests
+        run: npm test
+
+      - name: Assemble release archive
+        shell: bash
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if [[ "$TAG" != v* ]]; then
+            VER=$(node -p "require('./package.json').version")
+            TAG="v${VER}"
+          fi
+          ARCHIVE="antigravity-gemini-bridge-${TAG}.zip"
+          rm -rf dist-pkg "$ARCHIVE" SHA256SUMS.txt
+          mkdir -p dist-pkg/ui
+
+          cp plugin.json mcp_config.json package.json package-lock.json README.md LICENSE dist-pkg/
+          cp -r assets rules skills src dist-pkg/
+          cp -r ui/dist dist-pkg/ui/dist
+
+          (cd dist-pkg && npm ci --omit=dev)
+          (cd dist-pkg && zip -rq "../${ARCHIVE}" .)
+          sha256sum "${ARCHIVE}" > SHA256SUMS.txt
+
+          echo "ARCHIVE=${ARCHIVE}" >> "$GITHUB_ENV"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            ${{ env.ARCHIVE }}
+            SHA256SUMS.txt
+          generate_release_notes: true

@@ -1,6 +1,8 @@
 export const PLUGIN_NAME = 'antigravity-gemini-bridge';
 export const PLUGIN_DISPLAY_NAME = 'Antigravity Gemini Bridge';
-export const PLUGIN_VERSION = '2.0.0';
+export const PLUGIN_VERSION = '2.1.0';
+export const GITHUB_REPO = 'fengzhou0w0/antigravity-gemini-bridge';
+export const DEFAULT_RELAY_SERVER_URL = 'https://relay.gemini-bridge.bar';
 export const APP_URI = 'ui://antigravity-gemini-bridge/panel.html';
 
 export const DEFAULT_LOCAL_MCP_PORT = 8787;

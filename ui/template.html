@@ -240,6 +240,47 @@
       .toast.error {
         background: #dc2626;
       }
+      .update-banner {
+        border: 1px solid #2563eb;
+        background: rgba(37, 99, 235, 0.08);
+      }
+      .update-notes {
+        margin: 6px 0 10px;
+        white-space: pre-wrap;
+        word-break: break-word;
+        font-size: 12px;
+        line-height: 1.5;
+        max-height: 120px;
+        overflow-y: auto;
+      }
+      .mode-tabs {
+        display: inline-flex;
+        border: 1px solid var(--color-border-primary, #d1d5db);
+        border-radius: 8px;
+        overflow: hidden;
+        margin-bottom: 10px;
+      }
+      .mode-tab {
+        border: none;
+        background: transparent;
+        color: inherit;
+        padding: 6px 12px;
+        font-size: 12px;
+        cursor: pointer;
+      }
+      .mode-tab.active {
+        background: #2563eb;
+        color: #ffffff;
+        font-weight: 600;
+      }
+      .relay-notice {
+        margin: 0 0 8px;
+        padding: 8px 10px;
+        border-radius: 6px;
+        border: 1px solid var(--color-border-primary, #d1d5db);
+        font-size: 12px;
+        line-height: 1.45;
+      }
     </style>
   </head>
   <body>
@@ -247,14 +288,27 @@
       <div class="header">
         <div>
           <h1 class="title">Antigravity Gemini Bridge</h1>
-          <div class="subtitle">单账号网页端 Gemini 子代理 · 升级版高安全本地 MCP (v2.0)</div>
+          <div class="subtitle">单账号网页端 Gemini 子代理 · 升级版高安全本地 MCP (<span id="app-version">v2.1.0</span>)</div>
         </div>
         <div class="badges">
           <span id="mcp-badge" class="badge badge-warn">MCP 未启动</span>
           <span id="web-badge" class="badge badge-warn">Web 未连接</span>
           <span id="apr-badge" class="badge">待审批 0</span>
+          <button id="btn-check-update" class="btn">检查更新</button>
           <button id="btn-refresh" class="btn">刷新</button>
         </div>
+      </div>
+
+      <div id="update-banner" class="card update-banner" style="display: none">
+        <div class="card-title">
+          <span>发现新版本 <span id="update-version-badge" class="badge badge-ok"></span></span>
+          <div class="row">
+            <button id="btn-apply-update" class="btn btn-primary">立即更新</button>
+            <button id="btn-dismiss-update" class="btn">稍后再说</button>
+          </div>
+        </div>
+        <div id="update-notes" class="update-notes"></div>
+        <div id="update-status-hint" class="hint">更新会自动备份当前插件目录并保留你的本地凭据与工作区配置。</div>
       </div>
 
       <div class="card">
@@ -281,16 +335,61 @@
         </div>
         <div id="mcp-collapsed-hint" class="hint">已收起以保护隐私（公网域名、配对地址与凭据已隐藏）。</div>
         <div id="mcp-config-body" style="display: none">
-          <div class="form-grid">
-            <div class="field">
-              <label for="inp-public-url">公网域名 (PUBLIC_URL)</label>
-              <input id="inp-public-url" type="text" placeholder="https://your-domain.ts.net" />
-            </div>
-            <div class="field">
-              <label for="inp-port">监听端口</label>
-              <input id="inp-port" type="number" min="1024" max="65535" placeholder="8787" />
-            </div>
+          <div class="hint" style="margin-bottom: 6px">公网接入方式：</div>
+          <div class="mode-tabs">
+            <button id="mode-external" type="button" class="mode-tab active">外置公网地址</button>
+            <button id="mode-relay" type="button" class="mode-tab">内置固定中转</button>
           </div>
+
+          <div id="panel-mode-external">
+            <div class="form-grid">
+              <div class="field">
+                <label for="inp-public-url">公网域名 (PUBLIC_URL)</label>
+                <input id="inp-public-url" type="text" placeholder="https://your-domain.ts.net" />
+              </div>
+              <div class="field">
+                <label for="inp-port">监听端口</label>
+                <input id="inp-port" type="number" min="1024" max="65535" placeholder="8787" />
+              </div>
+            </div>
+            <div class="hint" style="margin-top: 6px">推荐使用 Cloudflare Tunnel / Tailscale 暴露本机端口。</div>
+          </div>
+
+          <div id="panel-mode-relay" style="display: none">
+            <div class="relay-notice">
+              无需安装 Tailscale，重启域名不变；流量将经过中转服务器转发，支持自定义自建中转地址。
+            </div>
+            <div class="row between" style="margin-bottom: 8px">
+              <span class="hint">中转连接状态</span>
+              <span id="relay-status-badge" class="badge badge-warn">未登录</span>
+            </div>
+            <div class="url-row" style="margin-bottom: 8px">
+              <span class="hint" style="width: 72px">固定地址</span>
+              <div id="relay-origin-box" class="mono-box">尚未获取固定地址</div>
+            </div>
+            <div class="row" style="margin-bottom: 8px">
+              <button id="btn-relay-login" type="button" class="btn btn-primary">登录并获取固定地址</button>
+              <button id="btn-relay-logout" type="button" class="btn">退出/清除中转登录</button>
+            </div>
+            <div id="relay-login-hint" class="hint" style="display: none; margin-bottom: 8px; word-break: break-all"></div>
+            <details style="margin-bottom: 8px">
+              <summary class="hint" style="cursor: pointer">高级设置（自定义中转服务器地址）</summary>
+              <div class="form-grid" style="margin-top: 8px">
+                <div class="field">
+                  <label for="inp-relay-server">中转服务器地址</label>
+                  <input id="inp-relay-server" type="text" placeholder="https://relay.gemini-bridge.bar" />
+                </div>
+                <div class="field">
+                  <label for="inp-port-relay">监听端口</label>
+                  <input id="inp-port-relay" type="number" min="1024" max="65535" placeholder="8787" />
+                </div>
+              </div>
+              <div class="row" style="margin-top: 6px">
+                <button id="btn-relay-reset-server" type="button" class="btn">还原默认地址</button>
+              </div>
+            </details>
+          </div>
+
           <div class="row" style="margin-top: 8px">
             <button id="btn-mcp-save" class="btn">保存并应用</button>
             <button id="btn-toggle-secrets" class="btn">显示连接凭据</button>

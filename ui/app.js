@@ -1,12 +1,18 @@
 import { App, applyDocumentTheme, applyHostStyleVariables } from '@modelcontextprotocol/ext-apps';
 
-const app = new App({ name: 'Antigravity Gemini Bridge', version: '2.0.0' }, {});
+const app = new App({ name: 'Antigravity Gemini Bridge', version: '2.1.0' }, {});
 const $ = (id) => document.getElementById(id);
 
 let toastTimer = null;
 let secretsVisible = false;
 let mcpConfigExpanded = false;
 let currentSecrets = null;
+let selectedPublicMode = 'external';
+let modeTouchedByUser = false;
+let relayPollTimer = null;
+let dismissedUpdateVersion = null;
+let latestUpdateInfo = null;
+let lastRelayLoginUrl = '';
 
 function toast(msg, isError = false) {
   const el = $('toast');
@@ -89,8 +95,72 @@ function makePolicySelect(value) {
   return sel;
 }
 
+function renderModeUI() {
+  const isRelay = selectedPublicMode === 'relay';
+  $('mode-external').className = `mode-tab${isRelay ? '' : ' active'}`;
+  $('mode-relay').className = `mode-tab${isRelay ? ' active' : ''}`;
+  $('panel-mode-external').style.display = isRelay ? 'none' : 'block';
+  $('panel-mode-relay').style.display = isRelay ? 'block' : 'none';
+}
+
+function stopRelayPoll() {
+  if (relayPollTimer) {
+    clearInterval(relayPollTimer);
+    relayPollTimer = null;
+  }
+}
+
+function renderUpdateBanner(info) {
+  latestUpdateInfo = info;
+  const banner = $('update-banner');
+  if (!info?.ok || !info?.hasUpdate || (dismissedUpdateVersion && dismissedUpdateVersion === info.latestVersion)) {
+    banner.style.display = 'none';
+    return;
+  }
+  $('update-version-badge').textContent = `v${info.latestVersion}`;
+  $('update-notes').textContent = info.releaseNotes || `发现新版本 v${info.latestVersion}（当前 v${info.currentVersion}），点击立即更新即可自动完成。`;
+  $('update-status-hint').textContent = '更新会自动备份当前插件目录并保留你的本地凭据与工作区配置。';
+  $('btn-apply-update').disabled = false;
+  $('btn-apply-update').textContent = '立即更新';
+  banner.style.display = 'block';
+}
+
+async function checkUpdate(force = false) {
+  const btn = $('btn-check-update');
+  if (force) {
+    btn.disabled = true;
+    btn.textContent = '检查中…';
+  }
+  try {
+    const info = await callTool('bridge_check_update', { force });
+    if (force) dismissedUpdateVersion = null;
+    renderUpdateBanner(info);
+    if (force) {
+      if (!info?.ok) {
+        toast(info?.error || '检查更新失败', true);
+      } else if (info.hasUpdate) {
+        toast(`发现新版本 v${info.latestVersion}`);
+      } else if (info.noReleaseYet) {
+        toast('仓库暂未发布 Release 更新包');
+      } else {
+        toast(`当前已是最新版本 (v${info.currentVersion})`);
+      }
+    }
+  } catch (err) {
+    if (force) toast(`检查更新失败：${err.message}`, true);
+  } finally {
+    if (force) {
+      btn.disabled = false;
+      btn.textContent = '检查更新';
+    }
+  }
+}
+
 function render(data) {
   if (!data) return;
+  if (data.version && $('app-version')) {
+    $('app-version').textContent = `v${data.version}`;
+  }
   const running = Boolean(data.localMcp?.running);
   const st = data.localMcp?.status;
   const pendingCount = Number(st?.pendingCount || 0);
@@ -109,13 +179,53 @@ function render(data) {
   $('apr-count').textContent = String(pendingCount);
 
   const cfg = data.localMcp?.config || {};
-  const displayPublicUrl = st?.publicBaseUrl || cfg.publicUrl || '';
+  const serverMode = st?.publicMode || cfg.publicMode || 'external';
+  if (!modeTouchedByUser) {
+    selectedPublicMode = serverMode === 'relay' ? 'relay' : 'external';
+  }
+  renderModeUI();
+
+  const displayPublicUrl = st?.externalPublicUrl || cfg.publicUrl || '';
   const displayPort = st?.port || cfg.port || '';
-  if (document.activeElement !== $('inp-public-url') && displayPublicUrl) {
+  if (document.activeElement !== $('inp-public-url')) {
     $('inp-public-url').value = displayPublicUrl;
   }
   if (document.activeElement !== $('inp-port') && displayPort) {
     $('inp-port').value = String(displayPort);
+  }
+  if (document.activeElement !== $('inp-port-relay') && displayPort) {
+    $('inp-port-relay').value = String(displayPort);
+  }
+
+  const relayInfo = st?.relay || cfg.relay || {};
+  const relayServerVal = relayInfo.serverUrl || cfg.relay?.serverUrl || 'https://relay.gemini-bridge.bar';
+  if (document.activeElement !== $('inp-relay-server')) {
+    $('inp-relay-server').value = relayServerVal;
+  }
+  const relayOrigin = relayInfo.origin || cfg.relay?.origin || '';
+  $('relay-origin-box').textContent = relayOrigin || '尚未获取固定地址';
+  const hasRelayToken = Boolean(relayInfo.hasToken ?? cfg.relay?.hasToken);
+  const relayState = relayInfo.state || (hasRelayToken ? 'idle' : 'unauthenticated');
+  const relayBadge = $('relay-status-badge');
+  if (relayState === 'connected') {
+    relayBadge.textContent = '已连接中转';
+    relayBadge.className = 'badge badge-ok';
+    stopRelayPoll();
+    $('relay-login-hint').style.display = 'none';
+  } else if (relayState === 'connecting' || relayState === 'reconnecting') {
+    relayBadge.textContent = relayState === 'reconnecting' ? '重连中…' : '连接中…';
+    relayBadge.className = 'badge badge-warn';
+  } else if (relayState === 'error') {
+    relayBadge.textContent = `中转异常${relayInfo.lastError ? `: ${relayInfo.lastError}` : ''}`;
+    relayBadge.className = 'badge badge-danger';
+  } else if (hasRelayToken) {
+    relayBadge.textContent = relayOrigin ? '已登录（待启动）' : '已登录';
+    relayBadge.className = 'badge badge-ok';
+    stopRelayPoll();
+    $('relay-login-hint').style.display = 'none';
+  } else {
+    relayBadge.textContent = '未登录';
+    relayBadge.className = 'badge badge-warn';
   }
 
   $('oauth-url').textContent = st?.oauthMcpUrl || cfg.oauthMcpUrl || '服务未启动';
@@ -359,13 +469,98 @@ $('btn-mcp-toggle').onclick = () => {
 };
 
 $('btn-refresh').onclick = refresh;
+$('btn-check-update').onclick = () => checkUpdate(true);
+$('btn-dismiss-update').onclick = () => {
+  if (latestUpdateInfo?.latestVersion) {
+    dismissedUpdateVersion = latestUpdateInfo.latestVersion;
+  }
+  $('update-banner').style.display = 'none';
+};
+$('btn-apply-update').onclick = async () => {
+  const btn = $('btn-apply-update');
+  btn.disabled = true;
+  btn.textContent = '更新中…';
+  $('update-status-hint').textContent = '正在下载校验更新包并备份当前目录，请稍候…';
+  try {
+    const res = await callTool('bridge_apply_update', { forceCheck: true });
+    if (res?.ok) {
+      $('update-status-hint').textContent = `已从 v${res.updatedFrom} 更新到 v${res.updatedTo}，请重启 Antigravity 使新版本生效。`;
+      btn.textContent = '更新完成';
+      toast(`已更新至 v${res.updatedTo}，请重启 Antigravity`);
+    } else {
+      $('update-status-hint').textContent = res?.error || '更新失败，已保留原版本';
+      btn.disabled = false;
+      btn.textContent = '重试更新';
+      toast(res?.error || '更新失败', true);
+    }
+  } catch (err) {
+    $('update-status-hint').textContent = `更新失败：${err.message}`;
+    btn.disabled = false;
+    btn.textContent = '重试更新';
+    toast(`更新失败：${err.message}`, true);
+  }
+};
+$('mode-external').onclick = () => {
+  modeTouchedByUser = true;
+  selectedPublicMode = 'external';
+  renderModeUI();
+};
+$('mode-relay').onclick = () => {
+  modeTouchedByUser = true;
+  selectedPublicMode = 'relay';
+  renderModeUI();
+};
+$('btn-relay-reset-server').onclick = () => {
+  $('inp-relay-server').value = 'https://relay.gemini-bridge.bar';
+  toast('已还原默认中转服务器地址，点击「保存并应用」生效');
+};
+$('btn-relay-login').onclick = async () => {
+  const relayServerUrl = $('inp-relay-server').value.trim() || 'https://relay.gemini-bridge.bar';
+  try {
+    const res = await callTool('bridge_relay_login', { relayServerUrl });
+    if (!res?.ok) {
+      toast('启动中转登录失败', true);
+      return;
+    }
+    lastRelayLoginUrl = res.loginUrl || '';
+    const hint = $('relay-login-hint');
+    hint.textContent = `已在浏览器打开登录页；若未自动弹出，请手动访问：${lastRelayLoginUrl}`;
+    hint.style.display = 'block';
+    toast('请在浏览器完成登录，完成后这里会自动刷新');
+    stopRelayPoll();
+    let polls = 0;
+    relayPollTimer = setInterval(async () => {
+      polls += 1;
+      if (polls > 40) {
+        stopRelayPoll();
+        return;
+      }
+      await refresh();
+    }, 3000);
+  } catch (err) {
+    toast(`登录失败：${err.message}`, true);
+  }
+};
+$('btn-relay-logout').onclick = async () => {
+  try {
+    stopRelayPoll();
+    await callTool('bridge_relay_logout');
+    toast('已清除中转登录凭证');
+    await refresh();
+  } catch (err) {
+    toast(`退出失败：${err.message}`, true);
+  }
+};
 $('btn-mcp-start').onclick = async () => {
   const publicUrl = $('inp-public-url').value.trim();
-  const port = Number($('inp-port').value) || undefined;
-  const args = { action: 'start' };
+  const relayServerUrl = $('inp-relay-server').value.trim() || 'https://relay.gemini-bridge.bar';
+  const portRaw = selectedPublicMode === 'relay' ? $('inp-port-relay').value : $('inp-port').value;
+  const port = Number(portRaw) || undefined;
+  const args = { action: 'start', publicMode: selectedPublicMode, relayServerUrl };
   if (publicUrl) args.publicUrl = publicUrl;
   if (port) args.port = port;
   await callTool('bridge_local_mcp_control', args);
+  modeTouchedByUser = false;
   toast('本地 MCP 已启动');
   await refresh();
 };
@@ -381,8 +576,17 @@ $('btn-mcp-stop').onclick = async () => {
 };
 $('btn-mcp-save').onclick = async () => {
   const publicUrl = $('inp-public-url').value.trim();
-  const port = Number($('inp-port').value) || 8787;
-  await callTool('bridge_local_mcp_control', { action: 'configure', publicUrl, port });
+  const relayServerUrl = $('inp-relay-server').value.trim() || 'https://relay.gemini-bridge.bar';
+  const portRaw = selectedPublicMode === 'relay' ? $('inp-port-relay').value : $('inp-port').value;
+  const port = Number(portRaw) || 8787;
+  await callTool('bridge_local_mcp_control', {
+    action: 'configure',
+    publicMode: selectedPublicMode,
+    publicUrl,
+    relayServerUrl,
+    port,
+  });
+  modeTouchedByUser = false;
   toast('已保存配置并应用');
   await refresh();
 };
@@ -446,3 +650,4 @@ const initCtx = app.getHostContext?.();
 if (initCtx?.theme) applyDocumentTheme(initCtx.theme);
 if (initCtx?.styles?.variables) applyHostStyleVariables(initCtx.styles.variables);
 await refresh();
+checkUpdate(false);

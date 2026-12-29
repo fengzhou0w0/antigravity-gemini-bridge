@@ -9,10 +9,12 @@ import { ensureDir, readJsonSafe, writeJsonAtomic } from '../common/store.mjs';
 import {
   DEFAULT_LOCAL_MCP_PORT,
   DEFAULT_PUBLIC_URL,
+  DEFAULT_RELAY_SERVER_URL,
   PLUGIN_VERSION,
 } from '../common/types.mjs';
 import { createCommandRunner } from './command-runner.mjs';
 import { createPermissionEngine } from './permission-engine.mjs';
+import { createRelayClient } from './relay-client.mjs';
 import { registerEditTools } from './tools-edit.mjs';
 import { registerFileTools } from './tools-files.mjs';
 import { registerGitTools } from './tools-git.mjs';
@@ -154,16 +156,82 @@ export async function createLocalMcpServer(options = {}) {
   ensureDir(dataDir);
 
   const migrated = migrateLegacySettings(dataDir);
+  const relayCredsPath = path.join(dataDir, 'relay-credentials.json');
+  const savedRelayCreds = readJsonSafe(relayCredsPath, null) || {};
   const port = options.port !== undefined ? Number(options.port) : migrated.settings.port;
   const host = options.host || '127.0.0.1';
-  const publicBaseUrl = String(options.publicUrl || migrated.settings.publicUrl || DEFAULT_PUBLIC_URL).replace(/\/+$/, '');
-  if (options.port !== undefined || options.publicUrl !== undefined) {
+  const rawMode = options.publicMode ?? migrated.settings.publicMode ?? 'external';
+  const publicMode = rawMode === 'relay' ? 'relay' : 'external';
+  const externalPublicUrl = String(
+    options.publicUrl !== undefined ? options.publicUrl : (migrated.settings.publicUrl || DEFAULT_PUBLIC_URL),
+  ).trim().replace(/\/+$/, '');
+  const relayServerUrl = String(
+    options.relayServerUrl !== undefined
+      ? options.relayServerUrl
+      : (migrated.settings.relayServerUrl || savedRelayCreds.serverUrl || DEFAULT_RELAY_SERVER_URL),
+  ).trim().replace(/\/+$/, '') || DEFAULT_RELAY_SERVER_URL;
+  const relayToken = String(
+    options.relayToken !== undefined ? options.relayToken : (savedRelayCreds.token || ''),
+  ).trim();
+  let relayOrigin = String(
+    options.relayOrigin !== undefined
+      ? options.relayOrigin
+      : (savedRelayCreds.origin || migrated.settings.relayOrigin || ''),
+  ).trim().replace(/\/+$/, '');
+  const relaySlug = String(savedRelayCreds.slug || migrated.settings.relaySlug || '').trim();
+  let relayClient = null;
+
+  if (
+    options.port !== undefined ||
+    options.publicUrl !== undefined ||
+    options.publicMode !== undefined ||
+    options.relayServerUrl !== undefined
+  ) {
     writeJsonAtomic(migrated.settingsPath, {
       ...migrated.settings,
       port,
-      publicUrl: publicBaseUrl,
+      publicMode,
+      publicUrl: externalPublicUrl,
+      relayServerUrl,
+      relayOrigin,
+      relaySlug,
     });
   }
+
+  function getEffectivePublicBaseUrl() {
+    if (publicMode === 'relay') {
+      return String(relayClient?.getState()?.origin || relayOrigin || '').trim().replace(/\/+$/, '');
+    }
+    return externalPublicUrl;
+  }
+
+  function getEndpoints() {
+    const base = getEffectivePublicBaseUrl();
+    const secretPath = publicMode === 'relay'
+      ? `/mcp/${credentials.SECRET_URL_TOKEN}`
+      : `/s/${credentials.SECRET_URL_TOKEN}/mcp`;
+    return {
+      publicBaseUrl: base,
+      oauthMcpUrl: base ? `${base}/mcp` : '',
+      secretMcpUrl: base ? `${base}${secretPath}` : '',
+    };
+  }
+
+  function getRelayStatus() {
+    const st = relayClient?.getState() || null;
+    const activeOrigin = String(st?.origin || relayOrigin || '').trim().replace(/\/+$/, '');
+    return {
+      enabled: publicMode === 'relay',
+      hasToken: Boolean(relayToken),
+      serverUrl: relayServerUrl,
+      origin: activeOrigin,
+      slug: relaySlug,
+      state: publicMode !== 'relay' ? 'disabled' : (relayToken ? (st?.state || 'idle') : 'unauthenticated'),
+      lastError: st?.lastError || null,
+      connectedAt: st?.connectedAt || null,
+    };
+  }
+
   const credentials = options.credentials || migrated.credentials;
   const controlToken = options.controlToken || crypto.randomBytes(24).toString('base64url');
   const defaultApprovalWaitMs = Number(options.approvalWaitMs ?? 0);
@@ -276,13 +344,17 @@ export async function createLocalMcpServer(options = {}) {
       if (req.method === 'GET' && pathname === '/internal/status') {
         const toolActivity = permissions.getToolActivity();
         const ws = registry.listProjects();
+        const endpoints = getEndpoints();
         sendJson(res, 200, {
           ok: true,
           version: PLUGIN_VERSION,
           port: actualPort,
-          publicBaseUrl,
-          oauthMcpUrl: `${publicBaseUrl}/mcp`,
-          secretMcpUrl: `${publicBaseUrl}/s/${credentials.SECRET_URL_TOKEN}/mcp`,
+          publicMode,
+          externalPublicUrl,
+          publicBaseUrl: endpoints.publicBaseUrl,
+          oauthMcpUrl: endpoints.oauthMcpUrl,
+          secretMcpUrl: endpoints.secretMcpUrl,
+          relay: getRelayStatus(),
           localOauthMcpUrl: `http://127.0.0.1:${actualPort}/mcp`,
           localSecretMcpUrl: `http://127.0.0.1:${actualPort}/s/${credentials.SECRET_URL_TOKEN}/mcp`,
           workspaces: ws,
@@ -403,7 +475,9 @@ export async function createLocalMcpServer(options = {}) {
           service: 'antigravity-gemini-bridge-local',
           version: PLUGIN_VERSION,
           port: actualPort,
-          publicBaseUrl,
+          publicMode,
+          publicBaseUrl: getEffectivePublicBaseUrl(),
+          relay: getRelayStatus(),
           projectRoot: def?.path || null,
           projectsCount: ws.projects.length,
           pendingApprovals: permissions.listApprovals({ status: 'pending' }).length,
@@ -411,28 +485,31 @@ export async function createLocalMcpServer(options = {}) {
         return;
       }
 
-      // Secret-URL MCP endpoint (zero OAuth redirect)
-      const secretPrefix = `/s/${credentials.SECRET_URL_TOKEN}/mcp`;
-      if (pathname === secretPrefix) {
+      // Secret-URL MCP endpoint (supports both /s/<token>/mcp and relay-compatible /mcp/<token>)
+      const secretPrefixLegacy = `/s/${credentials.SECRET_URL_TOKEN}/mcp`;
+      const secretPrefixRelay = `/mcp/${credentials.SECRET_URL_TOKEN}`;
+      if (pathname === secretPrefixLegacy || pathname === secretPrefixRelay) {
         await handleMcpRequest(req, res);
         return;
       }
 
       // OAuth 2.0 Discovery metadata
       if (pathname === '/.well-known/oauth-protected-resource') {
+        const currentBase = getEffectivePublicBaseUrl();
         sendJson(res, 200, {
-          resource: `${publicBaseUrl}/mcp`,
-          authorization_servers: [publicBaseUrl],
+          resource: `${currentBase}/mcp`,
+          authorization_servers: [currentBase],
           bearer_methods_supported: ['header'],
         });
         return;
       }
       if (pathname === '/.well-known/oauth-authorization-server') {
+        const currentBase = getEffectivePublicBaseUrl();
         sendJson(res, 200, {
-          issuer: publicBaseUrl,
-          authorization_endpoint: `${publicBaseUrl}/authorize`,
-          token_endpoint: `${publicBaseUrl}/token`,
-          registration_endpoint: `${publicBaseUrl}/register`,
+          issuer: currentBase,
+          authorization_endpoint: `${currentBase}/authorize`,
+          token_endpoint: `${currentBase}/token`,
+          registration_endpoint: `${currentBase}/register`,
           response_types_supported: ['code'],
           grant_types_supported: ['authorization_code', 'refresh_token'],
           code_challenge_methods_supported: ['S256'],
@@ -586,11 +663,12 @@ export async function createLocalMcpServer(options = {}) {
       if (pathname === '/mcp') {
         const tokenRec = verifyBearerToken(req);
         if (!tokenRec) {
+          const currentBase = getEffectivePublicBaseUrl();
           sendJson(
             res,
             401,
             { error: 'unauthorized' },
-            { 'WWW-Authenticate': `Bearer resource_metadata="${publicBaseUrl}/.well-known/oauth-protected-resource"` },
+            { 'WWW-Authenticate': `Bearer resource_metadata="${currentBase}/.well-known/oauth-protected-resource"` },
           );
           return;
         }
@@ -614,21 +692,63 @@ export async function createLocalMcpServer(options = {}) {
   });
 
   const runtimePath = path.join(dataDir, 'runtime.json');
-  writeJsonAtomic(
-    runtimePath,
-    {
-      pid: process.pid,
-      port: actualPort,
-      host,
-      publicBaseUrl,
-      controlToken,
-      secretUrlToken: credentials.SECRET_URL_TOKEN,
-      startedAt: new Date().toISOString(),
-    },
-    { mode: 0o600 },
-  );
+  const startedAt = new Date().toISOString();
+
+  function writeRuntimeFile() {
+    writeJsonAtomic(
+      runtimePath,
+      {
+        pid: process.pid,
+        port: actualPort,
+        host,
+        publicMode,
+        publicBaseUrl: getEffectivePublicBaseUrl(),
+        controlToken,
+        secretUrlToken: credentials.SECRET_URL_TOKEN,
+        startedAt,
+      },
+      { mode: 0o600 },
+    );
+  }
+
+  writeRuntimeFile();
+
+  if (publicMode === 'relay' && relayToken) {
+    relayClient = createRelayClient({
+      relayUrl: relayServerUrl,
+      relayToken,
+      localPort: actualPort,
+      onReady: (nextOrigin) => {
+        if (!nextOrigin) return;
+        relayOrigin = nextOrigin;
+        writeRuntimeFile();
+        try {
+          const curSettings = readJsonSafe(migrated.settingsPath, {}) || {};
+          writeJsonAtomic(migrated.settingsPath, {
+            ...curSettings,
+            relayOrigin: nextOrigin,
+          });
+          if (fs.existsSync(relayCredsPath)) {
+            const curCreds = readJsonSafe(relayCredsPath, {}) || {};
+            writeJsonAtomic(
+              relayCredsPath,
+              { ...curCreds, origin: nextOrigin, updatedAt: new Date().toISOString() },
+              { mode: 0o600 },
+            );
+          }
+        } catch {
+          // ignore persistence error
+        }
+      },
+    });
+    relayClient.start();
+  }
 
   async function close() {
+    if (relayClient) {
+      await relayClient.stop().catch(() => {});
+      relayClient = null;
+    }
     server.closeIdleConnections?.();
     server.closeAllConnections?.();
     await new Promise((resolve) => server.close(() => resolve()));
@@ -645,13 +765,19 @@ export async function createLocalMcpServer(options = {}) {
   return {
     server,
     port: actualPort,
-    publicBaseUrl,
+    publicMode,
+    get publicBaseUrl() {
+      return getEffectivePublicBaseUrl();
+    },
+    getRelayStatus,
+    relayClient,
     controlToken,
     credentials,
     registry,
     permissions,
     commandRunner,
     secretMcpPath: `/s/${credentials.SECRET_URL_TOKEN}/mcp`,
+    relaySecretMcpPath: `/mcp/${credentials.SECRET_URL_TOKEN}`,
     close,
   };
 }
@@ -667,11 +793,13 @@ if (isMain) {
   const dataDir = getArg('--data-dir=');
   const port = getArg('--port=') ? Number(getArg('--port=')) : undefined;
   const publicUrl = getArg('--public-url=');
+  const publicMode = getArg('--public-mode=');
+  const relayServerUrl = getArg('--relay-server-url=');
   const initialProjectDir = getArg('--project=');
 
-  createLocalMcpServer({ dataDir, port, publicUrl, initialProjectDir })
+  createLocalMcpServer({ dataDir, port, publicUrl, publicMode, relayServerUrl, initialProjectDir })
     .then((inst) => {
-      console.log(`[local-mcp] listening on http://127.0.0.1:${inst.port} (public: ${inst.publicBaseUrl})`);
+      console.log(`[local-mcp] listening on http://127.0.0.1:${inst.port} (mode: ${inst.publicMode}, public: ${inst.publicBaseUrl})`);
       const onSig = () => {
         inst.close().finally(() => process.exit(0));
       };

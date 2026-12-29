@@ -53,10 +53,10 @@
    npm test
    npm run install-plugin
    ```
-2. **配置公网 HTTPS 地址（供 Gemini 网页端连接）**
-   - 本插件默认不内置任何公网域名（`DEFAULT_PUBLIC_URL` 为空）。
-   - 打开 **Gemini Bridge 控制面板** → 展开「本地 MCP 服务与配对地址」→ 填写你自己的公网 HTTPS 域名（如 Tailscale Funnel 或 Cloudflare Tunnel 地址，例如 `https://your-host.example.com`），保存并启动服务。
-   - 在 Gemini 网页端「设置 → 已关联应用 → 自定义」中填入面板生成的 OAuth `/mcp` 地址（或免跳转 Secret-URL）。
+2. **配置公网接入方式（二选一：外置地址 / 内置固定中转）**
+   - **外置公网地址（Tailscale Funnel / Cloudflare Tunnel）**：本插件默认不内置任何公网域名（`DEFAULT_PUBLIC_URL` 为空）。打开 **Gemini Bridge 控制面板** → 展开「本地 MCP 服务与配对地址」→ 保持「外置公网地址」→ 填写你自己的公网 HTTPS 域名（例如 `https://your-host.example.com`），保存并启动服务。
+   - **内置固定中转（免 Tailscale）**：在同一设置区切换到「内置固定中转（免 Tailscale）」→ 点击「登录并获取固定地址」→ 浏览器完成登录后自动回填固定域名（默认连接 `https://relay.gemini-bridge.bar`，也可在高级设置里改用自建中转服务器），无需再开 Tailscale；注意流量会经过所选中转服务器转发。
+   - 在 Gemini 网页端「设置 → 已关联应用 → 自定义」中填入面板生成的 OAuth `/mcp` 地址（或免跳转 Secret-URL，内置中转模式下自动兼容 `/mcp/<token>`）。
    - **OAuth 授权验证**（使用 `/mcp` 端点时会弹出「授权连接 Antigravity Gemini Bridge」页面）：回到 **Gemini Bridge 控制面板** →「本地 MCP 服务与配对地址」→ 点击 **「展开配置」** → 点击 **「显示连接凭据」** → 复制 **`LOGIN_PASSWORD`** 右侧的值，粘贴到授权页面的「登录密码」输入框后点击 **「确认授权」**（使用 Secret-URL 直连模式则无需输入密码）。
 3. **打开并登录网页端 Gemini**
    - 在 Edge / Chrome / Brave 中登录你的单账号 `https://gemini.google.com/app`（建议安装为 Edge 应用窗口保持独立）。
@@ -80,6 +80,11 @@
 - **合理使用与风控意识**：
   - 本项目仅通过 Windows UI Automation 辅助操作用户自己登录的单账号官方浏览器窗口（零 CDP、零抓 Cookie、零多号池），但仍请保持**低频、串行、个人自用**，一次只运行一个任务，不要用于循环批处理、接口转发、多人共享或商业代跑。
   - 一旦遇到人机验证、临时限流、异常登出或额度告警，请立即停下来人工处理，切勿尝试绕过或连续重试。
+
+## 一键更新与自动发布
+
+- **插件内一键更新**：打开 **Gemini Bridge 控制面板** 时会自动检查 GitHub Releases 最新版本（也可点击右上角「检查更新」）；发现新版本后会弹出更新提示条，点击「立即更新」即可自动下载、校验 SHA-256、备份旧插件目录并完成覆盖，同时保留你的本地凭据和工作区配置（源码 `.git` 开发目录会自动拦截防误覆盖）。
+- **发版打包**：推送 `v*` 标签（如 `git tag v2.1.0 && git push origin v2.1.0`）会触发 `.github/workflows/release.yml`，自动构建测试并发布包含 `antigravity-gemini-bridge-v*.zip` 和 `SHA256SUMS.txt` 的 GitHub Release。
 
 ## 常用命令
 
